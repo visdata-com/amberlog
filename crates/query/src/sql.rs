@@ -85,8 +85,18 @@ pub enum Item {
     /// 一个名字。`SELECT` 列表中只指表的列；`GROUP BY`、`ORDER BY` 中先按输出列名解析。
     Column(String),
     Agg(AggCall),
-    /// histogram 调用，间隔为字符串字面量的原文取值（写法与范围由绑定器核对）。
-    Histogram(String),
+    /// histogram 调用。
+    Histogram(HistogramCall),
+}
+
+/// histogram 调用（REQ-AMB-QRY-HISTOGRAM-V3「签名」）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistogramCall {
+    /// 时间列：`_timestamp`，或 `FROM` 所引用的表是 `_reconciliation` 时的 `window_start`
+    /// （[`crate::histogram::time_column`]）。
+    pub column: &'static str,
+    /// 间隔：字符串字面量的原文取值（写法与范围由绑定器核对）。
+    pub interval: String,
 }
 
 /// 聚合调用：`count(*)`，或以单个列名为唯一参数的五个聚合函数之一。
@@ -424,7 +434,7 @@ impl Checker<'_, '_> {
         }
 
         let stream = self.from(&s.from_clause)?;
-        let projection = self.projection(&s.target_list)?;
+        let projection = self.projection(&s.target_list, &stream)?;
         let filter = s
             .where_clause
             .as_deref()
@@ -433,12 +443,12 @@ impl Checker<'_, '_> {
         let group_by = s
             .group_clause
             .iter()
-            .map(|n| self.group_item(n))
+            .map(|n| self.group_item(n, &stream))
             .collect::<Result<Vec<_>, _>>()?;
         let order_by = s
             .sort_clause
             .iter()
-            .map(|n| self.sort_key(n))
+            .map(|n| self.sort_key(n, &stream))
             .collect::<Result<_, _>>()?;
         let limit = match s.limit_option() {
             LimitOption::Default | LimitOption::Undefined => None,
@@ -477,7 +487,12 @@ impl Checker<'_, '_> {
         Ok(self.identifier(r.location, &r.relname))
     }
 
-    fn projection(&self, targets: &[pg_query::Node]) -> Result<Projection, QueryError> {
+    /// `table` 为 `FROM` 所引用的名称（histogram 调用的时间列随它而定）。
+    fn projection(
+        &self,
+        targets: &[pg_query::Node],
+        table: &str,
+    ) -> Result<Projection, QueryError> {
         let mut items = Vec::with_capacity(targets.len());
         let mut star = false;
         for t in targets {
@@ -501,9 +516,9 @@ impl Checker<'_, '_> {
                     },
                     _ => return Err(unsupported("a qualified column name")),
                 },
-                Some(NodeEnum::FuncCall(f)) => match self.call(f)? {
+                Some(NodeEnum::FuncCall(f)) => match self.call(f, table)? {
                     Call::Agg(a) => Item::Agg(a),
-                    Call::Histogram(i) => Item::Histogram(i),
+                    Call::Histogram(h) => Item::Histogram(h),
                 },
                 _ => {
                     return Err(QueryError::unsupported(
@@ -567,11 +582,11 @@ impl Checker<'_, '_> {
         Ok(name)
     }
 
-    fn group_item(&self, n: &pg_query::Node) -> Result<Item, QueryError> {
+    fn group_item(&self, n: &pg_query::Node, table: &str) -> Result<Item, QueryError> {
         match n.node.as_ref() {
             Some(NodeEnum::ColumnRef(c)) => Ok(Item::Column(self.column_name(c)?)),
-            Some(NodeEnum::FuncCall(f)) => match self.call(f)? {
-                Call::Histogram(i) => Ok(Item::Histogram(i)),
+            Some(NodeEnum::FuncCall(f)) => match self.call(f, table)? {
+                Call::Histogram(h) => Ok(Item::Histogram(h)),
                 Call::Agg(_) => Err(unsupported("an aggregate call in GROUP BY")),
             },
             _ => Err(QueryError::unsupported(
@@ -580,7 +595,7 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn sort_key(&self, n: &pg_query::Node) -> Result<SortKey, QueryError> {
+    fn sort_key(&self, n: &pg_query::Node, table: &str) -> Result<SortKey, QueryError> {
         let Some(NodeEnum::SortBy(s)) = n.node.as_ref() else {
             return Err(unsupported("this ORDER BY item"));
         };
@@ -600,9 +615,9 @@ impl Checker<'_, '_> {
         }
         let item = match s.node.as_deref().and_then(|n| n.node.as_ref()) {
             Some(NodeEnum::ColumnRef(c)) => Item::Column(self.column_name(c)?),
-            Some(NodeEnum::FuncCall(f)) => match self.call(f)? {
+            Some(NodeEnum::FuncCall(f)) => match self.call(f, table)? {
                 Call::Agg(a) => Item::Agg(a),
-                Call::Histogram(i) => Item::Histogram(i),
+                Call::Histogram(h) => Item::Histogram(h),
             },
             _ => {
                 return Err(QueryError::unsupported(
@@ -614,7 +629,8 @@ impl Checker<'_, '_> {
     }
 
     /// 作为 `SELECT`、`GROUP BY` 或 `ORDER BY` 一项本身的函数调用：聚合调用或 histogram 调用，形态不合即 `sql_unsupported`。
-    fn call(&self, f: &FuncCall) -> Result<Call, QueryError> {
+    /// histogram 调用的第一个参数须为 `FROM` 所引用的表 `table` 上所许的时间列（REQ-AMB-QRY-HISTOGRAM-V3「签名」）。
+    fn call(&self, f: &FuncCall, table: &str) -> Result<Call, QueryError> {
         let name = function_name(f)?;
         if let Some(func) = AggFunc::from_name(name) {
             return self.agg_call(func, f).map(Call::Agg);
@@ -622,16 +638,23 @@ impl Checker<'_, '_> {
         match name {
             "histogram" => {
                 plain_call(f)?;
-                let [column, interval] = f.args.as_slice() else {
-                    return Err(form("histogram(_timestamp, '<interval>')"));
+                let shape = || {
+                    form(
+                        "histogram(_timestamp, '<interval>'), or histogram(window_start, '<interval>') on _reconciliation",
+                    )
                 };
-                match column.node.as_ref() {
-                    Some(NodeEnum::ColumnRef(c)) if self.column_name(c)? == "_timestamp" => {}
-                    _ => return Err(form("histogram(_timestamp, '<interval>')")),
-                }
-                let interval = string_constant(interval)
-                    .ok_or_else(|| form("histogram(_timestamp, '<interval>')"))?;
-                Ok(Call::Histogram(interval))
+                let [column, interval] = f.args.as_slice() else {
+                    return Err(shape());
+                };
+                let column = match column.node.as_ref() {
+                    Some(NodeEnum::ColumnRef(c)) => {
+                        crate::histogram::time_column(table, &self.column_name(c)?)
+                            .ok_or_else(shape)?
+                    }
+                    _ => return Err(shape()),
+                };
+                let interval = string_constant(interval).ok_or_else(shape)?;
+                Ok(Call::Histogram(HistogramCall { column, interval }))
             }
             "str_match" | "match_all" => Err(QueryError::unsupported(format!(
                 "{name}() may only be used as a condition in WHERE"
@@ -983,7 +1006,7 @@ impl Checker<'_, '_> {
 /// 函数调用的分类结果。
 enum Call {
     Agg(AggCall),
-    Histogram(String),
+    Histogram(HistogramCall),
 }
 
 fn form(shape: &str) -> QueryError {
@@ -1200,6 +1223,62 @@ mod tests {
                 UNSUPPORTED,
             ),
         ]);
+    }
+
+    /// REQ-AMB-QRY-HISTOGRAM-V3「签名」：`window_start` 只在 `FROM` 引用 `_reconciliation` 时可作时间列；`_timestamp`
+    /// 在哪张表上都过子集校验（表没有该列由绑定报 `unknown_column`）。
+    #[test]
+    fn histogram_time_column_by_table() {
+        accepted(&[
+            (
+                "SELECT histogram(window_start, '1m') AS t, count(*) FROM _reconciliation GROUP BY t ORDER BY t",
+                OK,
+            ),
+            (
+                "SELECT count(*) FROM \"_reconciliation\" GROUP BY histogram(\"window_start\", '1d')",
+                OK,
+            ),
+            (
+                "SELECT histogram(_timestamp, '1d') FROM _reconciliation",
+                OK,
+            ),
+            ("SELECT histogram(window_start, '5m') FROM app", UNSUPPORTED),
+            (
+                "SELECT histogram(window_start, '1d') FROM _ledger",
+                UNSUPPORTED,
+            ),
+            (
+                "SELECT count(*) FROM _ledger GROUP BY histogram(window_start, '1d')",
+                UNSUPPORTED,
+            ),
+            (
+                "SELECT dataset FROM app ORDER BY histogram(window_start, '1d')",
+                UNSUPPORTED,
+            ),
+            (
+                "SELECT histogram(dataset, '1d') FROM _reconciliation",
+                UNSUPPORTED,
+            ),
+            (
+                "SELECT histogram(window_end, '1d') FROM _reconciliation",
+                UNSUPPORTED,
+            ),
+            (
+                "SELECT histogram(\"Window_start\", '1d') FROM _reconciliation",
+                UNSUPPORTED,
+            ),
+        ]);
+        let q = parse("SELECT histogram(window_start, '1m') FROM _reconciliation").unwrap();
+        let Projection::Items(items) = q.projection else {
+            panic!()
+        };
+        assert_eq!(
+            items[0].item,
+            Item::Histogram(HistogramCall {
+                column: "window_start",
+                interval: "1m".into()
+            })
+        );
     }
 
     /// REQ-AMB-QRY-TEXT-MATCH 的场景「文本匹配调用的形态与位置」。

@@ -14,7 +14,7 @@ settings.subscribe(() => {
     applyTheme(theme);
   }
 });
-// 取一次登录配置（REQ-AMB-UI-CONSOLE-V3-LOGIN-CONFIG-REQUEST），先于各屏的数据请求发出
+// 取一次登录配置（REQ-AMB-UI-CONSOLE-V17-LOGIN-CONFIG-REQUEST），先于各屏的数据请求发出
 loadLoginConfig();
 render(
   <LocationProvider scope="/ui">

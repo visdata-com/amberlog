@@ -96,14 +96,14 @@ fn collect(cond: &Cond, out: &mut Vec<Check>) {
 }
 
 /// 一列在一个文件里的统计。
-struct Stat<'a> {
-    null_count: u64,
+pub(crate) struct Stat<'a> {
+    pub(crate) null_count: u64,
     /// `min`、`max` 都非 null 时为两者。
-    range: Option<(&'a Value, &'a Value)>,
+    pub(crate) range: Option<(&'a Value, &'a Value)>,
 }
 
-/// `file` 的列统计；没有或形状不合规为 `None`。
-fn stats(file: &FileEntry) -> Option<HashMap<&str, Stat<'_>>> {
+/// `file` 的列统计；没有或形状不合规为 `None`（「读取规则」：条目不含 `column_stats` 或其形状不合规时视为没有列统计）。
+pub(crate) fn stats(file: &FileEntry) -> Option<HashMap<&str, Stat<'_>>> {
     let obj = file.column_stats.as_ref()?.as_object()?;
     let mut out = HashMap::new();
     for (name, v) in obj {

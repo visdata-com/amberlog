@@ -1,4 +1,4 @@
-// 界面登录的共用部分（REQ-AMB-UI-CONSOLE-V3 J 组）：外壳与回调页都用。会话存储里的键、登录配置的形状、
+// 界面登录的共用部分（REQ-AMB-UI-CONSOLE-V17 J 组）：外壳与回调页都用。会话存储里的键、登录配置的形状、
 // `state` 与 PKCE 校验值的生成、授权地址的拼法。只用会话存储（LOGIN-START、TOKEN-STORAGE），不碰 Cookie 与本地存储。
 
 import { sha256 } from "./sha256.ts";

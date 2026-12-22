@@ -399,11 +399,13 @@ async fn authz_matrix_covers_auth_zone() {
     use crate::authz::EndpointKind;
     use crate::authz::matrix::{MATRIX, kind_of};
 
-    // 权限矩阵的端点种类恰为块所列的六种
+    // 权限矩阵的端点种类恰为块所列的七种（V2 加 `version`，REQ-AMB-AUTH-AUTHZ-V2-MATRIX-VERSION）
     let kinds: BTreeSet<_> = MATRIX.iter().map(|(_, k)| k.as_str()).collect();
     assert_eq!(
         kinds,
-        BTreeSet::from(["catalog", "fields", "json", "metrics", "search", "sent"])
+        BTreeSet::from([
+            "catalog", "fields", "json", "metrics", "search", "sent", "version"
+        ])
     );
     assert_eq!(kind_of("/api/{org}/_search"), Some(EndpointKind::Search));
 
@@ -420,12 +422,13 @@ async fn authz_matrix_covers_auth_zone() {
             "amberlog-unused".into(),
         )),
     );
-    let probes: [(&Router, Method, &str); 7] = [
+    let probes: [(&Router, Method, &str); 8] = [
         (&serve, Method::POST, "/api/default/app/_json"),
         (&serve, Method::POST, "/api/default/app/_sent"),
         (&serve, Method::POST, "/api/default/_search"),
         (&serve, Method::GET, "/api/default/app/_fields"),
         (&serve, Method::GET, "/metrics"),
+        (&serve, Method::GET, "/api/version"),
         (&catalog, Method::GET, "/metrics"),
         (&catalog, Method::GET, "/iceberg/v1/config"),
     ];

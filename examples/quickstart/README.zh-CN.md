@@ -155,7 +155,7 @@ curl -sS -X POST http://127.0.0.1:8800/api/default/_search \
        \"start_time\": $((now - 3600000000)), \"end_time\": $((now + 60000000))}}"
 ```
 
-也可以在浏览器里打开 `http://127.0.0.1:8800/ui`，在页面里输入令牌 `quickstart-token` 后检索。
+也可以在浏览器里打开 `http://127.0.0.1:8800/ui/search?ds=app`，在页面里输入令牌 `quickstart-token` 后检索。
 
 ### 6.3 用 DuckDB 读冷层表
 

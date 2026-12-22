@@ -1,4 +1,4 @@
-// 分布图的柱与总条数（REQ-AMB-UI-SEARCH-HIST-DRAW、HIST-TOOLTIP、TOTAL）。
+// 分布图的柱与总条数（REQ-AMB-UI-SEARCH-V15-HIST-DRAW、HIST-TOOLTIP、TOTAL）。
 // 输入取分布请求 hits 中 `t`、`n` 的原始 JSON 文本，不经浮点换算。
 
 export interface Bar {
@@ -39,7 +39,9 @@ export function total(rows: readonly { n: string | null }[]): bigint | null {
   return sum;
 }
 
-/** 本页的行范围（REQ-AMB-UI-SEARCH-INFO）：第 from + 1 行至第 from + 本页行数行；本页没有行时为 null。 */
-export function pageRows(from: number, count: number): string | null {
-  return count === 0 ? null : `第 ${from + 1}～${from + count} 行`;
+/** 本页的行范围（REQ-AMB-UI-SEARCH-V15-INFO）：第 from + 1 行至第 from + 本页行数行；本页没有行时为 null。 */
+export function pageRows(from: number, count: number, unit: "条" | "行" = "行"): string | null {
+  // 四位以上加千分位（同台账屏的写法）；记录用「条」，SQL 结果的一行不一定是一条记录，用「行」（REQ-AMB-UI-SEARCH-V15-INFO）
+  const g = (n: number): string => n.toLocaleString("en-US");
+  return count === 0 ? null : `第 ${g(from + 1)}～${g(from + count)} ${unit}`;
 }

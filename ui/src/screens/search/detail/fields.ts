@@ -1,50 +1,7 @@
-// 单条详情的字段页与原始 JSON 页的纯函数（REQ-AMB-UI-SEARCH-DETAIL-GROUPS、DETAIL-JSON）。
+// 单条详情的字段页与原始 JSON 页的纯函数（REQ-AMB-UI-SEARCH-V15-DETAIL-GROUPS 的筛选、DETAIL-JSON、DETAIL-ADD）；
+// 字段页里键的先后在 ../profile.ts 的 detailKeys。
 
 import { Num, toJsonText, type Json } from "../../../lib/json.ts";
-
-/** 不含 `.` 的键所在的组。 */
-export const RECORD_GROUP = "记录字段";
-
-export interface Group {
-  /** 组名；`message` 一项的组为 null（它在最前，不属于任何组）。 */
-  name: string | null;
-  keys: string[];
-}
-
-/**
- * 字段页的分组：`message` 在前；其余的键按第一个 `.` 之前的部分分组，没有 `.` 的为「记录字段」组；
- * 「记录字段」组在前、其余各组按组名的码点升序，组内按键在 hit 中出现的先后。
- */
-export function groupFields(keys: Iterable<string>): Group[] {
-  const groups = new Map<string, string[]>();
-  let message = false;
-  for (const k of keys) {
-    if (k === "message") {
-      message = true;
-      continue;
-    }
-    const dot = k.indexOf(".");
-    const name = dot < 0 ? RECORD_GROUP : k.slice(0, dot);
-    const g = groups.get(name);
-    if (g === undefined) groups.set(name, [k]);
-    else g.push(k);
-  }
-  const names = [...groups.keys()].filter((n) => n !== RECORD_GROUP).sort(byCodePoint);
-  if (groups.has(RECORD_GROUP)) names.unshift(RECORD_GROUP);
-  const out: Group[] = message ? [{ name: null, keys: ["message"] }] : [];
-  for (const n of names) out.push({ name: n, keys: groups.get(n) as string[] });
-  return out;
-}
-
-/** 按码点比较（`sort()` 的缺省比较按 UTF-16 码元，增补平面的字符会排错）。 */
-function byCodePoint(a: string, b: string): number {
-  const x = [...a], y = [...b];
-  for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    const d = (x[i] as string).codePointAt(0)! - (y[i] as string).codePointAt(0)!;
-    if (d !== 0) return d;
-  }
-  return x.length - y.length;
-}
 
 /** 筛选：字段名或显示的值含 `filter`（ASCII 字母不区分大小写）；`filter` 去掉首尾空白后为空时都留。 */
 export function matches(filter: string, key: string, shown: string): boolean {
@@ -67,6 +24,51 @@ export function prettyJson(v: Json, indent = ""): string {
   if (v instanceof Num) return v.text;
   return JSON.stringify(v);
 }
+
+/** 原始 JSON 页的一段：照原样的文字，或一个字符串值的 JSON 写法（`path` 标出它在 hit 中的位置，收起与展开按它记）。 */
+export type JsonPart = string | { path: string; text: string };
+
+/**
+ * 同 `prettyJson`，但把显示的文字长于 `limit` 个码点的字符串值单独成段（DETAIL-LONG）；相邻的照原样的文字合成一段。
+ */
+export function jsonParts(v: Json, limit: number): JsonPart[] {
+  const out: JsonPart[] = [];
+  const put = (t: string): void => {
+    const last = out[out.length - 1];
+    if (typeof last === "string") out[out.length - 1] = last + t;
+    else out.push(t);
+  };
+  const walk = (x: Json, indent: string, path: string): void => {
+    const inner = indent + "  ";
+    if (x instanceof Map) {
+      if (x.size === 0) return put("{}");
+      put("{\n");
+      let i = 0;
+      for (const [k, y] of x) {
+        put((i++ > 0 ? ",\n" : "") + inner + JSON.stringify(k) + ": ");
+        walk(y, inner, path + "/" + k);
+      }
+      return put("\n" + indent + "}");
+    }
+    if (Array.isArray(x)) {
+      if (x.length === 0) return put("[]");
+      put("[\n");
+      x.forEach((y, i) => {
+        put((i > 0 ? ",\n" : "") + inner);
+        walk(y, inner, path + "/" + i);
+      });
+      return put("\n" + indent + "]");
+    }
+    const text = x instanceof Num ? x.text : JSON.stringify(x);
+    if (typeof x === "string" && Array.from(text).length > limit) out.push({ path, text });
+    else put(text);
+  };
+  walk(v, "", "");
+  return out;
+}
+
+/** 「复制」写入剪贴板的文字（DETAIL-COPY）：JSON 字符串为字符串本身，其余为原始 JSON 文本（`_timestamp` 为原始整数）。 */
+export const copyText = (v: Json): string => (typeof v === "string" ? v : toJsonText(v));
 
 /** 字段的取值写成「加入」所需的形状（`detailCondition` 的参数）。 */
 export function addValue(v: Json): { json: string; isString: boolean; text: string } {

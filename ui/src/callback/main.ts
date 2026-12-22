@@ -1,4 +1,4 @@
-// 回调页（REQ-AMB-UI-CONSOLE-V3-CALLBACK-STATE、CALLBACK-EXCHANGE、LOGIN-TOKEN）：核对地址栏的 `state`，
+// 回调页（REQ-AMB-UI-CONSOLE-V17-CALLBACK-STATE、CALLBACK-EXCHANGE、LOGIN-TOKEN）：核对地址栏的 `state`，
 // 通过后向 `POST /ui/oidc/token` 换令牌，存为访问口令后回到 `/ui`。除这一个登录请求与回到 `/ui` 的整页跳转外不发请求
 // （LOGIN-SELF-CONTAINED），不引入外壳的界面代码。
 

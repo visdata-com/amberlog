@@ -1,34 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseJson, type Json } from "../../../lib/json.ts";
-import { addValue, groupFields, matches, prettyJson, RECORD_GROUP } from "./fields.ts";
-
-test("message 在前，记录字段组在前，其余组按码点升序，组内按出现先后", () => {
-  const keys = ["_timestamp", "level", "k8s.pod", "http.status", "message", "http.path", "Z.x", "a.b"];
-  assert.deepEqual(groupFields(keys), [
-    { name: null, keys: ["message"] },
-    { name: RECORD_GROUP, keys: ["_timestamp", "level"] },
-    { name: "Z", keys: ["Z.x"] },
-    { name: "a", keys: ["a.b"] },
-    { name: "http", keys: ["http.status", "http.path"] },
-    { name: "k8s", keys: ["k8s.pod"] },
-  ]);
-});
-
-test("没有 message、没有不带点的键时不出空组", () => {
-  assert.deepEqual(groupFields(["b.x", "a.y"]), [
-    { name: "a", keys: ["a.y"] },
-    { name: "b", keys: ["b.x"] },
-  ]);
-});
-
-test("组名按码点而不是 UTF-16 码元排序", () => {
-  // U+FF5E 的码元大于 U+1F600 的高代理项，按码点则在前
-  assert.deepEqual(
-    groupFields(["\u{1F600}.a", "～.b"]).map((g) => g.name),
-    ["～", "\u{1F600}"],
-  );
-});
+import { addValue, copyText, jsonParts, matches, prettyJson } from "./fields.ts";
 
 test("筛选按字段名或显示的值", () => {
   assert.equal(matches("502", "http.status", "502"), true);
@@ -52,4 +25,20 @@ test("加入的取值：字符串另记原文，其余为原始 JSON 文本", ()
   assert.deepEqual(addValue(m.get("code")!), { json: '"404"', isString: true, text: "404" });
   assert.deepEqual(addValue(m.get("status")!), { json: "502", isString: false, text: "" });
   assert.deepEqual(addValue(m.get("o")!), { json: '{"k":1}', isString: false, text: "" });
+});
+
+test("原始 JSON 的长字符串单独成段，拼回去与 prettyJson 相同（DETAIL-LONG）", () => {
+  const v = parseJson('{"a":1,"p":"' + "x".repeat(600) + '","o":{"q":"' + "y".repeat(10) + '"}}');
+  const parts = jsonParts(v, 500);
+  assert.equal(parts.map((p) => (typeof p === "string" ? p : p.text)).join(""), prettyJson(v));
+  const long = parts.filter((p) => typeof p !== "string");
+  assert.deepEqual(long, [{ path: "/p", text: JSON.stringify("x".repeat(600)) }]);
+});
+
+test("复制的文字：字符串不带引号，其余为原始 JSON 文本（DETAIL-COPY）", () => {
+  const v = parseJson('{"s":"abc-123","n":404,"t":1793347200000000,"o":{"k":[1,"x"]},"b":true,"z":null}') as Map<string, Json>;
+  assert.deepEqual(
+    ["s", "n", "t", "o", "b", "z"].map((k) => copyText(v.get(k) as Json)),
+    ["abc-123", "404", "1793347200000000", '{"k":[1,"x"]}', "true", "null"],
+  );
 });

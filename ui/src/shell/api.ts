@@ -1,5 +1,5 @@
-// 取数入口：POST /api/default/_search 与 GET /api/default/<stream>/_fields
-// （REQ-AMB-UI-CONSOLE-V3-TERM、REQUESTS、REQUEST-TIMEZONE、TOKEN-HEADER）。
+// 取数入口：POST /api/default/_search、GET /api/default/<stream>/_fields 与 GET /api/version
+// （REQ-AMB-UI-CONSOLE-V17-TERM、REQUESTS、REQUEST-TIMEZONE、TOKEN-HEADER）。
 
 import { parseJson, type Hit, type Json } from "../lib/json.ts";
 import { beginDataRequest, onUnauthorized } from "./login.ts";
@@ -78,6 +78,18 @@ export async function getFields(stream: string, signal: AbortSignal): Promise<Fi
     }
     if (fields.length === list.length) return { kind: "ok", fields };
   }
+  return { kind: "http", status: r.status, reason: null, message: null, retryAfter: null, requestId: r.requestId };
+}
+
+export type VersionOutcome = { kind: "ok"; version: string; commit: string } | Failure;
+
+/** 发一个版本请求（REQ-AMB-UI-CONSOLE-V17-ABOUT-REQUEST）：只有 200 且响应体含字符串 `version` 与 `commit` 才算取到（ABOUT-VERSION）。 */
+export async function getVersion(signal: AbortSignal): Promise<VersionOutcome> {
+  const r = await send("GET", "/api/version", null, signal);
+  if (r.kind !== "ok") return r;
+  const version = r.body?.get("version");
+  const commit = r.body?.get("commit");
+  if (r.status === 200 && typeof version === "string" && typeof commit === "string") return { kind: "ok", version, commit };
   return { kind: "http", status: r.status, reason: null, message: null, retryAfter: null, requestId: r.requestId };
 }
 

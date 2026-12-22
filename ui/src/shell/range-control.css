@@ -1,0 +1,61 @@
+/* 三屏的时间范围控件、「自定义」弹层与出处。分段切换 .seg 的画法在 style.css（两屏的「全部／只看需留意」也用它）。 */
+
+.range-control { position: relative; display: inline-flex; flex: none; }
+
+/* 弹层贴着「自定义」的左下角 */
+.range-pop {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  width: 320px;
+  padding: var(--space-3);
+}
+
+.range-pop > form { display: flex; flex-direction: column; gap: var(--space-3); }
+
+.range-pop label {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+}
+
+.range-pop label > input { width: 100%; font-family: var(--font-family-mono); border-radius: var(--radius-sm); }
+.range-pop label > input[aria-invalid="true"]:focus { border-color: var(--brick); }
+.range-pop .tz-select { min-width: 0; width: 100%; }
+
+.range-pop__error { margin: -4px 0 0 40px; color: var(--brick); font-size: var(--font-size-sm); }
+
+/* 检索屏的弹层多一栏「更多范围」：竖排在左边，右边是起止、时区与「应用」 */
+.range-pop:has(.range-pop__more) { width: 448px; }
+.range-pop:has(.range-pop__more) > form { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: var(--space-3); }
+.range-pop:has(.range-pop__more) > form > :not(.range-pop__more) { grid-column: 2; }
+.range-pop__more { display: flex; flex-direction: column; grid-row: 1 / span 6; gap: 0; margin: calc(-1 * var(--space-3)) 0; padding: var(--space-3) var(--space-3) var(--space-3) 0; border-right: 1px solid var(--line); }
+.range-pop__more > span { margin-bottom: var(--space-1); color: var(--muted-faint); font-size: var(--font-size-sm); }
+.range-pop .range-pop__more > button.link { display: flex; align-items: center; font-size: var(--font-size-base); justify-content: flex-start; min-height: 30px; margin-left: -8px; padding: 0 8px; color: var(--text); text-align: left; border-radius: var(--radius-sm); }
+.range-pop .range-pop__more > button.link:hover:not(:disabled) { color: var(--text); background: var(--hover-bg); text-decoration: none; }
+.range-pop .range-pop__more > button.link[aria-pressed="true"] { font-weight: var(--font-weight-semibold); background: var(--select-soft); }
+
+.range-pop__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.range-pop__length { color: var(--muted); font-size: var(--font-size-sm); }
+
+/* 出处：辅助档的一行，起止用正文色 */
+.prov { min-width: 0; color: var(--muted); font-size: var(--font-size-sm); }
+.prov b { color: var(--text); font-weight: var(--font-weight-medium); }
+
+.prov button.prov__zone {
+  min-height: 0;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+}
+
+.prov button.prov__zone:hover:not(:disabled) { color: var(--link); background: none; text-decoration: underline; }
+
+/* 服务端不认识所选时区：标出时间范围控件与出处（时间范围的摘要） */
+.seg.is-invalid { border-color: var(--brick); box-shadow: 0 0 0 1px var(--brick); }
+.prov.is-invalid b { color: var(--brick); }

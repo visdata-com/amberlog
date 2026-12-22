@@ -117,12 +117,12 @@ function formatWall(w: Wall, sep: string): string {
   );
 }
 
-/** 所选时区的本地时刻，写作 `YYYY-MM-DD HH:MM:SS.ffffff`（REQ-AMB-UI-CONSOLE-TIME-FORMAT）。 */
+/** 所选时区的本地时刻，写作 `YYYY-MM-DD HH:MM:SS.ffffff`（REQ-AMB-UI-CONSOLE-V17-TIME-FORMAT）。 */
 export function formatLocal(us: bigint, tz: string): string {
   return formatWall(wallOf(us, tz), " ");
 }
 
-/** 该时刻在时区 `tz` 的 UTC 偏移，写作 `±HH:MM`（REQ-AMB-UI-CONSOLE-TIME-LABEL）。 */
+/** 该时刻在时区 `tz` 的 UTC 偏移，写作 `±HH:MM`（REQ-AMB-UI-CONSOLE-V17-TIME-LABEL）。 */
 export function formatOffset(us: bigint, tz: string): string {
   const o = offsetOf(us, tz);
   const a = Math.abs(o);
@@ -169,7 +169,7 @@ export function gapEnd(local: bigint, tz: string): bigint {
   return hi * SECOND_US;
 }
 
-/** 按所选时区解释本地时刻（REQ-AMB-UI-CONSOLE-TIME-INPUT-LOCAL）：重复取最早的 UTC 时刻，被跳过取跳变之后的第一个时刻。 */
+/** 按所选时区解释本地时刻（REQ-AMB-UI-CONSOLE-V17-TIME-INPUT-LOCAL）：重复取最早的 UTC 时刻，被跳过取跳变之后的第一个时刻。 */
 export function localToUtcEarliest(local: bigint, tz: string): bigint {
   return utcCandidates(local, tz)[0] ?? gapEnd(local, tz);
 }
@@ -185,7 +185,7 @@ function validWall(y: number, mo: number, d: number, h: number, mi: number, s: n
 }
 
 /**
- * 起止框的文字 → UTC 微秒（REQ-AMB-UI-CONSOLE-TIME-INPUT）：本地写法 `YYYY-MM-DD HH:MM[:SS[.f…]]`（空格或 `T`）按时区
+ * 起止框的文字 → UTC 微秒（REQ-AMB-UI-CONSOLE-V17-TIME-INPUT）：本地写法 `YYYY-MM-DD HH:MM[:SS[.f…]]`（空格或 `T`）按时区
  * `tz` 解释，带 `Z` 或 `±HH:MM` 的 RFC 3339 按所写偏移解释；空、写法不合或日历上不存在的日期为 null。
  */
 export function parseTimeInput(text: string, tz: string): bigint | null {
@@ -207,13 +207,13 @@ export function parseTimeInput(text: string, tz: string): bigint | null {
   return r[9] === "-" ? local + off : local - off;
 }
 
-/** 时区选择的候选（REQ-AMB-UI-CONSOLE-TZ-CHOICES）：`UTC` 与浏览器支持的全部 IANA 时区名。 */
+/** 时区选择的候选（REQ-AMB-UI-CONSOLE-V17-TZ-CHOICES）：`UTC` 与浏览器支持的全部 IANA 时区名。 */
 export function timeZoneChoices(): string[] {
   const names = Intl.supportedValuesOf("timeZone").filter((z) => z !== "UTC");
   return ["UTC", ...names];
 }
 
-/** 浏览器的时区（REQ-AMB-UI-CONSOLE-TZ-INITIAL）；取不到或不在候选中为 `UTC`。 */
+/** 浏览器的时区（REQ-AMB-UI-CONSOLE-V17-TZ-INITIAL）；取不到或不在候选中为 `UTC`。 */
 export function browserTimeZone(choices: readonly string[]): string {
   let tz: string | undefined;
   try {

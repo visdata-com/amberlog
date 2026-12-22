@@ -26,6 +26,9 @@ pub enum EndpointKind {
     Catalog,
     /// `GET /metrics`（REQ-AMB-AUTH-AUTHZ-MATRIX-METRICS）。
     Metrics,
+    /// `GET /api/version`（REQ-AMB-AUTH-AUTHZ-V2-MATRIX-VERSION）。不属访问留痕的端点类别（EVT-ACCESS-CLASSES 不列它），
+    /// 只在 403 时按 EVT-DENIED 留痕。
+    Version,
 }
 
 impl EndpointKind {
@@ -38,6 +41,7 @@ impl EndpointKind {
             EndpointKind::Fields => "fields",
             EndpointKind::Catalog => "catalog",
             EndpointKind::Metrics => "metrics",
+            EndpointKind::Version => "version",
         }
     }
 
@@ -49,6 +53,11 @@ impl EndpointKind {
         )
     }
 
+    /// 属访问留痕的端点类别（REQ-AMB-AUTH-AUTHZ-V2-EVT-ACCESS-CLASSES）：以 403 以外作答时才可能输出 `access`。
+    pub fn is_access_class(self) -> bool {
+        self != EndpointKind::Version
+    }
+
     /// 路径一步所需的角色：主体没有其中任一角色（管理员除外）即 403（REQ-AMB-AUTH-AUTHZ-DENY-ENDPOINT）。
     /// `_search` 按路径一步的口径：查询者或治理查看者。
     pub fn roles(self) -> &'static [Role] {
@@ -58,6 +67,8 @@ impl EndpointKind {
             EndpointKind::Fields => &[Role::Querier],
             EndpointKind::Catalog => &[Role::Querier, Role::CatalogReader],
             EndpointKind::Metrics => &[Role::MetricsReader],
+            // 六种角色中任一角色，不看范围
+            EndpointKind::Version => &Role::ALL,
         }
     }
 }
@@ -70,6 +81,7 @@ pub const MATRIX: &[(&str, EndpointKind)] = &[
     ("/api/{org}/_search", EndpointKind::Search),
     ("/api/{org}/{stream}/_fields", EndpointKind::Fields),
     ("/metrics", EndpointKind::Metrics),
+    ("/api/version", EndpointKind::Version),
     // 目录前缀下的七个模板由目录投影自己匹配（`crate::catalog::route`），路由表上只有这两条
     ("/iceberg/", EndpointKind::Catalog),
     ("/iceberg/{*rest}", EndpointKind::Catalog),

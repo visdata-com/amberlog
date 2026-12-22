@@ -8,6 +8,7 @@ pub mod fields;
 pub mod ingest;
 pub mod namespace;
 pub mod search;
+pub mod version;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -86,5 +87,6 @@ pub fn routes(state: &AppState, storage: &Storage, settings: &Settings) -> Vec<R
         ingest::routes(state, storage, settings),
         search::routes(state, storage, settings),
         fields::routes(storage),
+        version::routes(),
     ]
 }

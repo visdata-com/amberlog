@@ -1,31 +1,115 @@
-/* 对账屏的样式。颜色只用 style.css 的变量；判定、差值与各行不着色（REQ-AMB-UI-GOVERNANCE-VERDICT-NEUTRAL）。 */
+/* 对账屏的样式：汇总与时间带、「判定的含义」面板、需留意的段、逐日表、逐分钟明细。共用的零件（面板、分段切换、强调样式、
+   账表的表头与合计行）在 style.css。颜色只用 style.css 的变量：需留意的用琥珀色并带更重的字重，结论行、汇总与段里另带菱形、表格里不带
+   （REQ-AMB-UI-GOVERNANCE-V12-EMPHASIS），不用绿色与红色。 */
 
-#recon td.num {
-  text-align: right;
+#recon .dataset-input { flex: none; width: 192px; min-width: 0; }
+#recon .dataset-input__input { font-weight: var(--font-weight-medium); }
+
+/* 汇总：一行数字，下面是时间带；右上角是「判定的含义」 */
+#recon .summary { position: relative; flex: none; padding: var(--space-3) var(--space-4); }
+#recon .summary__line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) 20px; padding-right: 32px; }
+#recon .summary h2 { margin: 0; font-size: var(--font-size-key); font-weight: var(--font-weight-semibold); line-height: 1.3; }
+#recon .summary h2 small { color: var(--muted); font-size: var(--font-size-base); font-weight: var(--font-weight-normal); }
+#recon .summary__count { white-space: nowrap; }
+#recon .summary__count .v { font-weight: var(--font-weight-medium); }
+#recon .summary__count .attn .v { font-weight: inherit; }
+
+/* 时间带：横向是时间。有时间窗的位置是灰的，只有待定或不可判定的更淡，含需留意时间窗的位置是琥珀色、可点 */
+#recon .band { margin-top: var(--space-3); }
+#recon .band svg { display: block; width: 100%; height: 18px; }
+#recon .band .k { fill: var(--line-control); opacity: 0.35; }
+#recon .band .u { fill: var(--line-control); opacity: 0.14; }
+#recon .band .h { fill: var(--amber); cursor: pointer; }
+#recon .band .h:hover { fill: var(--amber-ink); }
+#recon .band .h:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* 刻度按时间定位：各刻度的横坐标就是它的时刻在起止之间的比例（长范围的刻度在各日的零点） */
+#recon .band__axis { position: relative; height: 18px; margin-top: var(--space-1); color: var(--muted); font-family: var(--font-family-mono); font-size: var(--font-size-sm); }
+#recon .band__axis > span { position: absolute; top: 0; white-space: nowrap; transform: translateX(-50%); }
+#recon .band__axis > span[data-edge="start"] { transform: none; }
+#recon .band__axis > span[data-edge="end"] { transform: translateX(-100%); }
+/* 刻度线：标签上方 4 像素的短竖线，对准它的时刻 */
+#recon .band__ticks { position: relative; height: 4px; }
+#recon .band__ticks > i { position: absolute; top: 0; width: 1px; height: 4px; background: var(--line-control); }
+
+/* 「判定的含义」：问号图标与它下面的面板 */
+#recon .legend, #ledger .legend { position: absolute; top: var(--space-2); right: var(--space-2); }
+#recon .legend__panel, #ledger .legend__panel { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; width: 460px; padding: var(--space-3) var(--space-4); font-size: var(--font-size-sm); }
+#recon .legend__panel dl, #ledger .legend__panel dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2) var(--space-3); align-items: baseline; margin: 0; }
+#recon .legend__panel dt, #ledger .legend__panel dt { font-weight: var(--font-weight-semibold); white-space: nowrap; }
+#recon .legend__panel dd, #ledger .legend__panel dd { margin: 0; color: var(--muted); }
+#recon .legend__note, #ledger .legend__note { display: flex; gap: var(--space-2); margin: var(--space-3) 0 0; padding-top: var(--space-3); color: var(--muted); border-top: 1px solid var(--line); }
+#recon .legend__note + .legend__note, #ledger .legend__note + .legend__note { margin-top: var(--space-2); padding-top: 0; border-top: 0; }
+#recon sup { color: var(--amber-ink); font-weight: var(--font-weight-semibold); line-height: 1; }
+#recon .legend__note sup, #ledger .legend__note sup { flex: none; width: 8px; line-height: 1.6; }
+
+/* 汇总之下的部分一起滚动：需留意的段、逐日表。逐日表的表头滚到顶时停住，合计行停在底部 */
+#recon .recon-body { display: flex; flex: 1; flex-direction: column; gap: var(--space-2); min-height: 0; overflow: auto; overscroll-behavior: contain; }
+#recon .recon-body > * { flex: none; }
+#recon .sec { margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); }
+#recon .more { margin: 0; padding: var(--space-2) var(--space-3); color: var(--muted); font-size: var(--font-size-sm); }
+#recon .more button.link { margin-left: var(--space-1); font-size: inherit; }
+
+/* 需留意的段：一段一行 */
+#recon .seg-row {
+  display: grid;
+  grid-template-columns: 28px 132px minmax(250px, 1.2fr) 110px minmax(280px, 1fr) 40px;
+  align-items: center;
+  gap: 0 var(--space-3);
+  min-height: 44px;
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
 }
 
-#r-query {
-  min-width: calc(3em + 2 * var(--space-2) + 2 * var(--border-width));
-}
+#recon .seg-row:hover { background: var(--panel-subtle); }
+#recon .seg-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+#recon .segments > :last-child { border-bottom: 0; }
+#recon .segments > .seg-row:first-child { border-radius: var(--radius) var(--radius) 0 0; }
+#recon .seg-row__tw { display: grid; place-items: center; color: var(--muted); }
+#recon .seg-row__tw svg { transition: transform 120ms ease-out; }
+#recon .seg-row[aria-expanded="true"] .seg-row__tw svg { transform: rotate(90deg); }
+#recon .seg-row b { color: var(--text); font-weight: var(--font-weight-medium); }
+#recon .seg-row__gap { display: inline-block; width: 1em; }
+#recon .silent { white-space: nowrap; }
+#recon table.minutes .silent { margin-left: var(--space-2); color: var(--muted); }
+#recon .silent b { color: var(--text); font-weight: var(--font-weight-medium); }
+#recon .seg-row__acts { display: flex; justify-content: flex-end; }
+#recon .seg-row [data-tip]:is(:hover, :focus-visible)::after { top: 50%; right: calc(100% + 6px); transform: translateY(-50%); }
+#recon .seg-sub { padding-left: 36px; background: var(--panel-subtle); border-bottom: 1px solid var(--line); }
 
-#recon .result {
-  padding: 0;
-}
+/* 逐分钟明细：段与一天点开后共用的一张表，嵌在淡一档的底色里；参考的一组用淡一档的文字色 */
+#recon table.minutes th,
+#recon table.minutes td { height: 32px; padding: 0 var(--space-3); vertical-align: middle; background: transparent; }
+#recon table.minutes th { position: static; height: 28px; }
+#recon table.minutes tr.g th { height: 24px; color: var(--muted-faint); border-bottom: 0; }
+#recon table.minutes .first { border-left: 1px solid var(--line); }
+#recon table.minutes .ref { color: var(--muted); }
+#recon table.minutes td.acts { width: 44px; padding: 0 var(--space-2) 0 0; text-align: right; }
+#recon table.minutes tbody tr:hover td { background: var(--panel); }
+#recon table.minutes tbody tr:last-child td { border-bottom: 0; }
 
-#recon table {
-  min-width: 1080px;
-}
+/* 逐日表 */
+#recon .daily { position: relative; }
+#recon .daily > table.acct > thead tr.g th:first-child { border-top-left-radius: var(--radius); }
+#recon .daily > table.acct > thead tr.g th:last-child { border-top-right-radius: var(--radius); }
+#recon .daily > table.acct > tfoot td:first-child { border-bottom-left-radius: var(--radius); }
+#recon .daily > table.acct > tfoot td:last-child { border-bottom-right-radius: var(--radius); }
+#recon tr.day { cursor: pointer; }
+#recon tr.day:hover > td { background: var(--panel-subtle); }
+#recon tr.day > td.tw { width: 36px; padding: 0 0 0 var(--space-2); }
+#recon tr.day > td.date { font-weight: var(--font-weight-medium); }
+#recon tr.day > td.date .zero { font-weight: var(--font-weight-normal); }
+#recon tr.day > td.acts { width: 44px; padding: 0 var(--space-2) 0 0; text-align: right; }
+#recon .expander > svg { transition: transform 120ms ease-out; }
+#recon .expander[aria-expanded="true"] > svg { transform: rotate(90deg); }
+#recon table.acct > tbody > tr.day-sub > td { height: auto; padding: 0 0 0 36px; white-space: normal; background: var(--panel-subtle); }
+/* 滚到看得见时让开固定的表头（连同它上面的那一天）与合计行 */
+#recon tr.day-sub { scroll-margin: 96px 0 40px; }
+#recon table.acct > tbody > tr.day-sub > td > .notice { margin: var(--space-2) var(--space-3) var(--space-2) 0; }
 
-#recon th,
-#recon td {
-  padding-top: 8px;
-  padding-bottom: 8px;
+@media (prefers-reduced-motion: reduce) {
+  #recon .seg-row__tw svg,
+  #recon .expander > svg { transition: none; }
 }
-
-#recon tbody tr:hover td {
-  background: var(--panel-subtle);
-}
-
-#recon .notice {
-  max-width: 1200px;
-}
+#recon .summary__link { padding: 0; font: inherit; text-decoration: none; }
+#recon .summary__link:hover .attn { text-decoration: underline; }

@@ -391,6 +391,34 @@ fn search_target_decisions() {
     assert_eq!(g.dataset().as_deref(), Some("_reconciliation"));
 }
 
+/// 系统表的行过滤所依的范围：台账、对账看查询者或治理查看者的范围，字段概况只看查询者的范围
+/// （REQ-AMB-AUTH-AUTHZ-V3-ROW-FILTER、REQ-AMB-QRY-FIELD-PROFILE-VISIBILITY）。
+#[test]
+fn row_visibility_scopes() {
+    use amberlog_query::viewer::Viewer;
+    let q = access(
+        r#"[{ role = "querier", streams = ["app"] }]"#,
+        EndpointKind::Search,
+    );
+    let g = access(
+        r#"[{ role = "governance_viewer", streams = ["*"] }]"#,
+        EndpointKind::Search,
+    );
+    let both = access(
+        r#"[{ role = "querier", streams = ["web"] }, { role = "governance_viewer", streams = ["app"] }]"#,
+        EndpointKind::Search,
+    );
+    let admin = Access::new(Principal::auth_token());
+    let (app, web) = (ds("app"), ds("web"));
+    assert!(q.sees(&app) && q.queries(&app));
+    assert!(!q.sees(&web) && !q.queries(&web));
+    // 治理查看者的范围使台账、对账的行可见，不使字段概况的行可见
+    assert!(g.sees(&app) && !g.queries(&app));
+    assert!(both.sees(&app) && !both.queries(&app));
+    assert!(both.queries(&web));
+    assert!(admin.sees(&app) && admin.queries(&app));
+}
+
 #[test]
 fn role_and_log_access_names() {
     for r in Role::ALL {

@@ -1,54 +1,74 @@
-/* 台账屏的样式。颜色只用 style.css 的变量；判定汇总与各行不着色（REQ-AMB-UI-GOVERNANCE-VERDICT-NEUTRAL）。 */
+/* 台账屏的样式：结论行、合计条、账表。共用的零件（面板、分段切换、强调样式、账表的表头与合计行）在 style.css。
+   颜色只用 style.css 的变量：需留意的值用琥珀文字色并带更重的字重，结论行、汇总与段里另带菱形、表格里不带（REQ-AMB-UI-GOVERNANCE-V12-EMPHASIS），不用绿色与红色。 */
 
-#ledger thead tr.group th {
-  border-bottom: none;
-  padding-bottom: 0;
+/* 结论行：只在有需留意的数据集时出现 */
+#ledger .lead {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) 20px;
+  padding: var(--space-3) var(--space-4);
+  box-shadow: inset 3px 0 0 var(--amber);
 }
 
-#ledger thead th.verdicts {
-  text-align: center;
-  border-bottom: 1px solid var(--line);
-}
+#ledger .lead h2 { margin: 0; font-size: var(--font-size-title); }
+#ledger .lead__item { display: inline-flex; align-items: baseline; gap: var(--space-3); white-space: nowrap; }
+/* 名字是这一行的主语，计数是强调样式：都用 600 */
+#ledger .lead__item button.link { font-weight: var(--font-weight-semibold); }
+#ledger .lead__item .attn.tag { align-self: center; }
 
-#ledger td.verdict,
-#ledger th.verdict {
-  text-align: right;
-}
+/* 合计条：四格，每格一个关键数字 */
+#ledger .strip { position: relative; display: flex; flex: none; padding-right: 40px; }
+#ledger .strip > div { flex: 1; min-width: 0; padding: var(--space-3) var(--space-4); border-left: 1px solid var(--line); }
+#ledger .strip > div:first-child { border-left: 0; }
+#ledger .strip__k,
+#ledger .strip__s { min-height: 18px; color: var(--muted); font-size: var(--font-size-sm); }
+/* 只有第一格（数据集个数）是本屏唯一的关键数字（20 号）；其余三格降到屏内标题档（16 号），同在一条基线上 */
+#ledger .strip__v { font-size: var(--font-size-title); font-weight: var(--font-weight-semibold); line-height: 26px; }
+#ledger .strip > div:first-child .strip__v { font-size: var(--font-size-key); }
+#ledger .strip__v small { margin-left: var(--space-1); color: var(--muted); font-size: var(--font-size-base); font-weight: var(--font-weight-normal); }
+#ledger .strip .time { font-family: inherit; }
 
-#l-query {
-  min-width: calc(3em + 2 * var(--space-2) + 2 * var(--border-width));
-}
+/* 账表：只占内容的高度，放不下时在自己的面板里滚动 */
+#ledger .ledger-wrap { flex: 0 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 
-#ledger .result {
-  padding: 0;
-}
+#ledger tr.ledger-row { cursor: pointer; }
+#ledger tr.ledger-row:hover > td { background: var(--panel-subtle); }
+#ledger td.name { font-weight: var(--font-weight-medium); }
 
-#ledger table {
-  min-width: 1320px;
-}
+/* 名字一格：尖角、名字、标签排在一行。表放不下时这一列最先让出宽度：名字最少留 6 个字宽，截断处是省略号；标签不换行 */
+#ledger .name__cell { display: grid; grid-auto-flow: column; grid-template-columns: max-content minmax(6ch, max-content); grid-auto-columns: max-content; align-items: center; justify-content: start; }
+#ledger .name__cell .tag { margin-left: var(--space-2); white-space: nowrap; }
 
-#ledger th,
-#ledger td {
-  padding-top: 8px;
-  padding-bottom: 8px;
-}
+/* 账表的格比共用的窄 2 像素：时刻两列的列头带时区名，1440 宽时要给名字一列留出放标签的地方 */
+#ledger table.ledger > thead th,
+#ledger table.ledger > tbody > tr.ledger-row > td,
+#ledger table.ledger > tfoot td { padding-inline: var(--space-2); }
 
-#ledger tbody tr:hover td {
-  background: var(--panel-subtle);
-}
+/* 行首的尖角：点开后转成向下 */
+#ledger .expander { width: 24px; height: 24px; margin: 0 var(--space-1) 0 -4px; vertical-align: middle; }
+#ledger .expander > svg { transition: transform 120ms ease-out; }
+#ledger .expander[aria-expanded="true"] > svg { transform: rotate(90deg); }
 
-#ledger thead th:first-child,
-#ledger tbody td:first-child {
-  position: sticky;
-  left: 0;
-  z-index: 2;
-  background: var(--panel);
-}
+/* 数据集名太长时截断（悬停可见全名） */
+#ledger .dataset-name { min-width: 0; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-#ledger thead th:first-child {
-  z-index: 3;
-}
+/* 行尾：检索（放大镜）与进对账（箭头）。表比面板宽、要横向滚动时，这一列留在右边 */
+#ledger table.ledger > thead th:last-child,
+#ledger tr.ledger-row > td:last-child,
+#ledger table.ledger > tfoot td:last-child { position: sticky; right: 0; }
+#ledger table.ledger thead th:last-child,
+#ledger table.ledger tfoot td:last-child { z-index: 3; }
+#ledger table.ledger > tbody > tr.ledger-row > td.acts { width: 64px; padding: 0 var(--space-1) 0 0; background: var(--panel); }
+#ledger td.acts > span { display: flex; align-items: center; justify-content: flex-end; }
 
-#ledger .jumps button {
-  min-height: 28px;
+/* 点开的明细紧跟在这一行下面，底色淡一档，左边缩进一个尖角的宽度 */
+#ledger tr.ledger-detail > td { height: auto; padding: var(--space-3) var(--space-3) var(--space-3) 32px; white-space: normal; background: var(--panel-subtle); }
+
+@media (prefers-reduced-motion: reduce) {
+  #ledger .expander > svg { transition: none; }
 }
+#ledger .verdict-link { padding: 0; font: inherit; text-decoration: none; }
+#ledger .verdict-link:hover .attn { text-decoration: underline; }
+#ledger .tag-wrap { display: inline-flex; flex: none; }

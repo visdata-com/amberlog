@@ -77,7 +77,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 {"took":12,"hits":[{"level":"info","message":"hello"}],"total":1,"from":0,"size":100,"scan_records":1,"scan_files":0,"scan_bytes":0}
 ```
 
-`start_time` and `end_time` are UTC microseconds; the range includes the start and excludes the end. You can also open `http://127.0.0.1:8800/ui` in a browser, enter the token and search there.
+`start_time` and `end_time` are UTC microseconds; the range includes the start and excludes the end. You can also open `http://127.0.0.1:8800/ui/search?ds=app` in a browser and enter the token to search there. `http://127.0.0.1:8800/ui` opens the Ledger screen, an overview of all datasets.
 
 For production deployment (object storage, TLS, systemd, containers), see the [Installation and deployment guide](docs/install.md).
 
@@ -90,7 +90,7 @@ Every document below, except the changelog, has a Chinese version next to it (`*
 | [Installation and deployment guide](docs/install.md) | Binary and container installation, object storage, read-only credentials for external engines, TLS, capacity planning |
 | [Configuration reference](docs/configuration.md) | All configuration keys, environment variables, startup checks and exit codes |
 | [API reference](docs/api.md) | Ingestion, search, system tables, errors, operational endpoints, the Iceberg read-only catalog |
-| [Search UI and alerting](docs/ui-and-alerting.md) | The search, ledger and reconciliation screens; scheduled alerting |
+| [Search UI and alerting](docs/ui-and-alerting.md) | The ledger, reconciliation and search screens; scheduled alerting |
 | [Operations guide](docs/operations.md) | Health checks, metrics and alerts, shutdown and upgrade, audit evidence, graceful retirement |
 | [External engine guide](docs/external-engines.md) | Reading the cold-tier tables with DuckDB, Spark, Trino, Apache Flink, Apache Doris, ClickHouse and StarRocks |
 | [Known limitations and roadmap](docs/known-limitations.md) | What this release cannot do yet, and where it is heading |

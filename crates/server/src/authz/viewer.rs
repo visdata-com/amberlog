@@ -28,6 +28,11 @@ impl Viewer for Access {
             .in_any_scope(&GOVERNANCE_ROLES, &dataset.stream)
     }
 
+    /// 字段概况的行只看查询者角色的范围（REQ-AMB-AUTH-AUTHZ-V3-ROW-FILTER、REQ-AMB-QRY-FIELD-PROFILE-VISIBILITY）。
+    fn queries(&self, dataset: &Dataset) -> bool {
+        self.principal().in_scope(Role::Querier, &dataset.stream)
+    }
+
     fn sees_all(&self) -> bool {
         self.principal().scope_all(&GOVERNANCE_ROLES)
     }

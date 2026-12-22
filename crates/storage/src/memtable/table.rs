@@ -28,8 +28,8 @@ use arrow::datatypes::Schema;
 use arrow::record_batch::RecordBatch;
 
 use super::{
-    Binding, CandidateGeneration, Candidates, FrozenGeneration, GenerationId, MemtableGenerations,
-    MemtableView, MemtableWriter, SpilledRecords,
+    BatchBindings, Binding, CandidateBatch, Candidates, FrozenGeneration, GenerationId,
+    MemtableGenerations, MemtableView, MemtableWriter, SpilledRecords,
 };
 use crate::chain::SnapshotId;
 use crate::schema::{SchemaColumn, StreamColumns};
@@ -102,6 +102,9 @@ struct Piece {
     bytes: u64,
     /// 留在内存中的记录；溢出时为 `None`。
     batch: Option<RecordBatch>,
+    /// 本段第一条在写入时那一批中的行号，与那一批各行所归冻结代的登记（切开的各段共用）。
+    row: u32,
+    bindings: Arc<BatchBindings>,
     /// 经 [`MemtableWriter::write_resident`] 写入：WAL 中该位置并不原样承载这些记录，不切开。
     resident: bool,
 }
@@ -126,12 +129,21 @@ impl Piece {
         };
         let tail = Piece {
             skip: self.skip + k,
+            row: self.row + k,
             count: self.count - k,
             bytes: self.bytes - head_bytes,
             batch: tail_batch,
             ..self
         };
         (head, tail)
+    }
+
+    fn candidate(&self) -> Option<CandidateBatch> {
+        Some(CandidateBatch {
+            start: self.row,
+            batch: self.batch.clone()?,
+            bindings: Arc::clone(&self.bindings),
+        })
     }
 
     fn memory_bytes(&self) -> u64 {
@@ -186,10 +198,6 @@ impl Generation {
                 .collect(),
             spill_capped,
         }
-    }
-
-    fn candidate(&self) -> CandidateGeneration {
-        CandidateGeneration::new(Arc::clone(&self.binding), self.batches())
     }
 }
 
@@ -277,6 +285,8 @@ impl Memtable {
             entry_len: skip + count,
             bytes,
             batch,
+            row: 0,
+            bindings: Arc::default(),
             resident,
         });
     }
@@ -318,8 +328,8 @@ impl MemtableView for Memtable {
             s.frozen
                 .iter()
                 .chain(std::iter::once(&s.active))
-                .filter(|g| g.pieces.iter().any(|p| p.batch.is_some()))
-                .map(Generation::candidate)
+                .flat_map(|g| &g.pieces)
+                .filter_map(Piece::candidate)
                 .collect(),
         )
     }
@@ -438,6 +448,10 @@ impl MemtableGenerations for Memtable {
             if piece.batch.is_none() {
                 spilled += piece.bytes;
             }
+            // 此前取出的候选视图据此得知这些记录归了本代
+            piece
+                .bindings
+                .assign(piece.row..piece.row + piece.count, &g.binding);
             g.pieces.push_back(piece);
             if spilled >= self.budget.limit {
                 spill_capped = true;
@@ -465,6 +479,7 @@ impl MemtableGenerations for Memtable {
         debug_assert!(s.frozen[i].binding.get().is_none(), "绑定过的代不退回");
         let g = s.frozen.remove(i);
         for piece in g.pieces.into_iter().rev() {
+            piece.bindings.unassign(&g.binding);
             s.active.pieces.push_front(piece);
         }
     }

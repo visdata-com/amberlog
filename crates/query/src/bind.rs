@@ -17,7 +17,7 @@
 use std::cmp::Ordering;
 
 use amberlog_common::error::Reason;
-use amberlog_common::schema::{ColumnType, TIMESTAMP_COLUMN};
+use amberlog_common::schema::ColumnType;
 use amberlog_storage::schema::StreamColumns;
 use bigdecimal::{BigDecimal, RoundingMode, Signed, ToPrimitive};
 use datafusion::common::ScalarValue;
@@ -29,7 +29,8 @@ use crate::aggregate::{Agg, AggregatePlan, GroupKey, Slot};
 use crate::error::QueryError;
 use crate::histogram;
 use crate::sql::{
-    AggCall, AggFunc, CmpOp, Cond, Item, Literal, Operand, Projection, Query, SelectItem,
+    AggCall, AggFunc, CmpOp, Cond, HistogramCall, Item, Literal, Operand, Projection, Query,
+    SelectItem,
 };
 use crate::text_match;
 
@@ -108,13 +109,13 @@ pub fn bind(query: &Query, schema: &StreamColumns, zone: &TimeZone) -> Result<Bo
     })
 }
 
-/// 一项所引用的表的列（函数参数中的名字只指表的列；histogram 调用引用 `_timestamp`）。
+/// 一项所引用的表的列（函数参数中的名字只指表的列；histogram 调用引用它的时间列）。
 fn item_columns<'q>(item: &'q Item, out: &mut Vec<&'q str>) {
     match item {
         Item::Column(c) => out.push(c),
         Item::Agg(AggCall { arg: Some(c), .. }) => out.push(c),
         Item::Agg(_) => {}
-        Item::Histogram(_) => out.push(TIMESTAMP_COLUMN),
+        Item::Histogram(h) => out.push(h.column),
     }
 }
 
@@ -158,8 +159,8 @@ impl Intervals {
             .chain(&query.group_by)
             .chain(query.order_by.iter().map(|k| &k.item));
         for item in all {
-            if let Item::Histogram(text) = item {
-                interval(text)?;
+            if let Item::Histogram(h) = item {
+                interval(&h.interval)?;
             }
         }
         Ok(Intervals)
@@ -168,6 +169,11 @@ impl Intervals {
     /// 已核对过的间隔换算所得的微秒数。
     fn get(&self, text: &str) -> i64 {
         histogram::interval_micros(text).expect("间隔已核对")
+    }
+
+    /// histogram 调用作分组项。
+    fn group_key(&self, call: &HistogramCall) -> GroupKey {
+        GroupKey::Histogram(call.column, self.get(&call.interval))
     }
 }
 
@@ -179,10 +185,12 @@ fn interval(text: &str) -> Result<i64, QueryError> {
     })
 }
 
-/// 两项是否为同一表达式：同一列名；函数名与参数都相同的聚合调用；间隔换算所得相等的 histogram 调用。
+/// 两项是否为同一表达式：同一列名；函数名与参数都相同的聚合调用；时间列相同、间隔换算所得相等的 histogram 调用。
 fn same_expr(a: &Item, b: &Item, intervals: &Intervals) -> bool {
     match (a, b) {
-        (Item::Histogram(x), Item::Histogram(y)) => intervals.get(x) == intervals.get(y),
+        (Item::Histogram(x), Item::Histogram(y)) => {
+            x.column == y.column && intervals.get(&x.interval) == intervals.get(&y.interval)
+        }
         (a, b) => a == b,
     }
 }
@@ -325,7 +333,7 @@ impl Binder<'_> {
     fn rows(&self, query: &Query, items: &[SelectItem], intervals: &Intervals) -> Shape {
         let expr = |item: &Item| match item {
             Item::Column(c) => ident(c),
-            Item::Histogram(text) => histogram::expr(intervals.get(text), self.zone),
+            Item::Histogram(h) => histogram::expr(h.column, intervals.get(&h.interval), self.zone),
             Item::Agg(_) => unreachable!("非聚合查询不含聚合调用"),
         };
         let mut outputs: Vec<(String, Expr)> = Vec::new();
@@ -387,7 +395,7 @@ impl Binder<'_> {
             let key = match g {
                 Item::Column(name) => match output_item(items, name) {
                     Some(Item::Column(c)) => self.group_column(c),
-                    Some(Item::Histogram(text)) => GroupKey::Histogram(intervals.get(text)),
+                    Some(Item::Histogram(h)) => intervals.group_key(h),
                     Some(Item::Agg(_)) => {
                         return Err(QueryError::unsupported(format!(
                             "GROUP BY `{name}` refers to an aggregate call"
@@ -395,7 +403,7 @@ impl Binder<'_> {
                     }
                     None => self.group_column(name),
                 },
-                Item::Histogram(text) => GroupKey::Histogram(intervals.get(text)),
+                Item::Histogram(h) => intervals.group_key(h),
                 Item::Agg(_) => unreachable!("GROUP BY 中的聚合调用已在子集校验中拒绝"),
             };
             if !plan.groups.contains(&key) {
@@ -446,13 +454,15 @@ impl Binder<'_> {
                 .position(|g| matches!(g, GroupKey::Column(n, _) if n == c))
                 .map(Slot::Group)
                 .ok_or_else(|| not_grouped(format!("column `{c}`"))),
-            Item::Histogram(text) => {
-                let i = intervals.get(text);
+            Item::Histogram(h) => {
+                let key = intervals.group_key(h);
                 plan.groups
                     .iter()
-                    .position(|g| *g == GroupKey::Histogram(i))
+                    .position(|g| *g == key)
                     .map(Slot::Group)
-                    .ok_or_else(|| not_grouped(format!("histogram(_timestamp, '{text}')")))
+                    .ok_or_else(|| {
+                        not_grouped(format!("histogram({}, '{}')", h.column, h.interval))
+                    })
             }
             Item::Agg(call) => {
                 let agg = self.agg(call)?;
@@ -845,6 +855,45 @@ mod tests {
         ] {
             assert!(reason(sql).is_ok(), "{sql}");
         }
+    }
+
+    /// REQ-AMB-QRY-HISTOGRAM-V3：对账表上以 `window_start` 为时间列的 histogram 调用可作输出项与分组项；`_timestamp`
+    /// 不是对账表的列，按 `unknown_column` 报告。
+    #[test]
+    fn histogram_on_reconciliation_window_start() {
+        let schema = crate::system::SystemTable::Reconciliation.schema();
+        let bind = |sql: &str| {
+            bind(&crate::sql::parse(sql).unwrap(), &schema, &TimeZone::UTC).map_err(|e| e.reason)
+        };
+        let plan = match bind(
+            "SELECT histogram(window_start, '24h') AS d, verdict, count(*) AS n, sum(ts_durable) AS have \
+             FROM _reconciliation GROUP BY histogram(window_start, '1d'), verdict ORDER BY d",
+        )
+        .unwrap()
+        .shape
+        {
+            Shape::Aggregate(plan) => plan,
+            Shape::Rows { .. } => panic!("聚合查询"),
+        };
+        assert_eq!(
+            plan.groups,
+            [
+                GroupKey::Histogram("window_start", 86_400_000_000),
+                GroupKey::Column("verdict".into(), ColumnType::Utf8),
+            ]
+        );
+        assert!(
+            bind("SELECT window_start, histogram(window_start, '1m') AS t FROM _reconciliation")
+                .is_ok()
+        );
+        assert_eq!(
+            bind("SELECT histogram(_timestamp, '1d') FROM _reconciliation").err(),
+            Some(Reason::UnknownColumn)
+        );
+        assert_eq!(
+            bind("SELECT histogram(window_start, '0s') FROM _reconciliation").err(),
+            Some(Reason::InvalidSql)
+        );
     }
 
     #[test]

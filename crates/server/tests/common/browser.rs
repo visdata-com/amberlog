@@ -255,6 +255,95 @@ impl Browser {
         self.open(url);
     }
 
+    /// 允许页面读写系统剪贴板（`Browser.grantPermissions`，详情里的「复制」，REQ-AMB-UI-SEARCH-V13-DETAIL-COPY）。
+    /// 页面打开之后调，按当前页面的源授权。
+    pub fn grant_clipboard(&mut self) {
+        let origin = self.eval("location.origin");
+        self.call_browser(
+            "Browser.grantPermissions",
+            json!({"origin": origin, "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"]}),
+        );
+    }
+
+    /// 按一次真正的 Tab 键（`Input.dispatchKeyEvent`，浏览器自己移焦点；`shift` 为真时是 Shift+Tab）。
+    pub fn tab_key(&mut self, shift: bool) {
+        let modifiers = if shift { 8 } else { 0 };
+        for kind in ["rawKeyDown", "keyUp"] {
+            self.call(
+                "Input.dispatchKeyEvent",
+                json!({"type": kind, "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": modifiers}),
+            );
+        }
+    }
+
+    /// 把鼠标移到选择器 `selector` 选中的元素中央（真正的悬停：`Input.dispatchMouseEvent`）；元素先滚到看得见。
+    pub fn hover(&mut self, selector: &str) {
+        let at = self.eval(&format!(
+            "(() => {{ const e = document.querySelector({}); e.scrollIntoView({{block: 'center', inline: 'center'}}); \
+             const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()",
+            json!(selector)
+        ));
+        self.call(
+            "Input.dispatchMouseEvent",
+            json!({"type": "mouseMoved", "x": at[0], "y": at[1]}),
+        );
+    }
+
+    /// 按住鼠标左键从 (`x0`, `y0`) 拖到 (`x1`, `y1`) 再松开（分 10 步移动）。
+    pub fn drag(&mut self, x0: f64, y0: f64, x1: f64, y1: f64) {
+        self.call(
+            "Input.dispatchMouseEvent",
+            json!({"type": "mousePressed", "x": x0, "y": y0, "button": "left", "buttons": 1, "clickCount": 1}),
+        );
+        for k in 1..=10 {
+            let t = f64::from(k) / 10.0;
+            self.call(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mouseMoved", "x": x0 + (x1 - x0) * t, "y": y0 + (y1 - y0) * t, "button": "left", "buttons": 1}),
+            );
+        }
+        self.call(
+            "Input.dispatchMouseEvent",
+            json!({"type": "mouseReleased", "x": x1, "y": y1, "button": "left", "buttons": 0, "clickCount": 1}),
+        );
+    }
+
+    /// 把鼠标移到页面左上角（移开悬停）。
+    pub fn unhover(&mut self) {
+        self.call(
+            "Input.dispatchMouseEvent",
+            json!({"type": "mouseMoved", "x": 0, "y": 0}),
+        );
+    }
+
+    /// 选择器 `selector` 选中的元素在可访问性树中的描述（读屏读到的说明）；没有时为空串。
+    pub fn ax_description(&mut self, selector: &str) -> String {
+        let doc = self.call("DOM.getDocument", json!({"depth": 0}));
+        let root = doc["root"]["nodeId"].clone();
+        let node = self.call(
+            "DOM.querySelector",
+            json!({"nodeId": root, "selector": selector}),
+        );
+        let tree = self.call(
+            "Accessibility.getPartialAXTree",
+            json!({"nodeId": node["nodeId"], "fetchRelatives": false}),
+        );
+        tree["nodes"]
+            .as_array()
+            .and_then(|n| n.first())
+            .and_then(|n| n["description"]["value"].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// 读系统剪贴板中的文字。
+    pub fn clipboard(&mut self) -> String {
+        self.eval("navigator.clipboard.readText()")
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
     /// 浏览器的时区（`Emulation.setTimezoneOverride`），此后新开的标签页照用。在 [`Browser::open`] 之前调。
     pub fn set_timezone(&mut self, tz: &str) {
         self.timezone = Some(tz.to_owned());
@@ -365,8 +454,9 @@ impl Browser {
         assert!(
             self.wait_until(
                 &format!(
-                    "location.href === {} && document.readyState === 'complete'",
-                    json!(url)
+                    // 页面加载时界面可以改写地址的查询串（REQ-AMB-UI-SEARCH-V13-LAST-VIEW），只比到查询串之前
+                    "(location.href === {u} || (!{u}.includes('?') && location.href.startsWith({u} + '?'))) && document.readyState === 'complete'",
+                    u = json!(url)
                 ),
                 Duration::from_secs(30)
             ),
@@ -375,11 +465,39 @@ impl Browser {
         );
     }
 
+    /// 重新加载当前页面并等到新页面加载完成；`ignore_cache` 为真时不用浏览器缓存。
+    ///
+    /// 换页途中在页面里求值（[`Browser::eval`]、[`Browser::requests`] 等）会得到「Inspected target navigated or closed」，
+    /// 所以等待期间只发浏览器一级的命令来收事件，等到主框架换成新页面、新页面的 load 事件发出才返回。
+    pub fn reload(&mut self, ignore_cache: bool) {
+        let before = self.events.len();
+        self.call("Page.reload", json!({"ignoreCache": ignore_cache}));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            self.call_browser("Browser.getVersion", json!({}));
+            let session = json!(self.session);
+            let mut events = self.events[before..]
+                .iter()
+                .filter(|e| e["sessionId"] == session);
+            let navigated = events.any(|e| {
+                e["method"] == "Page.frameNavigated" && e["params"]["frame"]["parentId"].is_null()
+            });
+            if navigated && events.any(|e| e["method"] == "Page.loadEventFired") {
+                return;
+            }
+            assert!(Instant::now() < deadline, "30 秒内未重新加载完成");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// 在页面里求值表达式 `js`（Promise 取其结果），返回 JSON 值。
+    ///
+    /// 求值算作用户的操作（`userGesture`）：测试里的点击、填写与按键都经这里，算作用户操作才与真人一致——例如浏览器的
+    /// 后退不跳过由用户操作新增的浏览历史条目（REQ-AMB-UI-CONSOLE-V15-VIEW-PARAMS 每次视图改变新增一个条目）。
     pub fn eval(&mut self, js: &str) -> Value {
         let r = self.call(
             "Runtime.evaluate",
-            json!({"expression": js, "awaitPromise": true, "returnByValue": true}),
+            json!({"expression": js, "awaitPromise": true, "returnByValue": true, "userGesture": true}),
         );
         if let Some(e) = r.get("exceptionDetails") {
             panic!("页面脚本出错：{js}\n{e}");
@@ -533,6 +651,22 @@ impl Browser {
         self.call_in(&h.session, "Fetch.fulfillRequest", msg);
     }
 
+    /// 放行一个被拦住的请求，不等浏览器的回音：页面可能已经中止了它，这时浏览器回一个出错，丢弃不管。
+    pub fn release_nowait(&mut self, h: &Held) {
+        self.send(json!({"method": "Fetch.continueRequest", "params": {"requestId": h.id}, "sessionId": h.session}));
+    }
+
+    /// 以 HTTP `status`、响应头 `headers` 与响应体 `body` 改答一个被拦住的请求，不等浏览器的回音：页面可能已经中止了它，
+    /// 这时浏览器回一个出错，丢弃不管。
+    pub fn fulfill_nowait(&mut self, h: &Held, status: u16, headers: &[(&str, &str)], body: &str) {
+        let headers: Vec<(String, String)> = headers
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        let msg = fulfill_message(&h.id, status, &headers, body);
+        self.send(json!({"method": "Fetch.fulfillRequest", "params": msg, "sessionId": h.session}));
+    }
+
     /// 等被拦住的请求 `h` 的应答体收完（`Network.loadingFinished` 或 `Network.loadingFailed`；至多 `limit`）。
     pub fn wait_loaded(&mut self, h: &Held, limit: Duration) -> bool {
         let id = h.network_id.clone();
@@ -607,8 +741,23 @@ impl Browser {
         ));
     }
 
-    /// 自定义下拉框选值；兼容仍使用原生下拉框的旧页面。
+    /// 自定义下拉框选值；兼容仍使用原生下拉框的旧页面，以及并排的单选组（外观：各项带 `data-value`）。
     pub fn select(&mut self, id: &str, value: &str) {
+        let radio = self.eval(&format!(
+            "(() => {{ const e = document.getElementById({id}); if (e?.getAttribute('role') !== 'radiogroup') return null; \
+             const o = [...e.querySelectorAll('[role=radio]')].find(o => o.dataset.value === {value}); \
+             if (!o) return false; o.click(); return true; }})()",
+            id = json!(id),
+            value = json!(value)
+        ));
+        if !radio.is_null() {
+            assert_eq!(
+                radio.as_bool(),
+                Some(true),
+                "missing option {value} in {id}"
+            );
+            return;
+        }
         let native = self.eval(&format!(
             "document.getElementById({}) instanceof HTMLSelectElement",
             json!(id)
@@ -699,10 +848,12 @@ impl Browser {
         )
     }
 
-    /// 结果区 `id` 里表格的各行（含表头行），每行为各格文字。
+    /// 结果区 `id` 里表格的各行（含表头行），每行为各格文字。台账行的第一格在数据集名之后另有两个跳转按钮，
+    /// 这一格只取数据集名（`.dataset-name`）。
     pub fn table(&mut self, id: &str) -> Vec<Vec<String>> {
         let v = self.eval(&format!(
-            "[...document.querySelectorAll('#' + {} + ' tr')].map(tr => [...tr.children].map(c => c.innerText))",
+            "[...document.querySelectorAll('#' + {} + ' tr')].map(tr => [...tr.children].map(c => \
+             (c.querySelector('.dataset-name') ?? c).innerText))",
             json!(id)
         ));
         serde_json::from_value(v).unwrap()

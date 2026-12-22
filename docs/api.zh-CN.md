@@ -478,12 +478,14 @@ curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKE
 
 ```text
 histogram(_timestamp, '<间隔>')
+histogram(window_start, '<间隔>')     -- 只用于查询 _reconciliation
 ```
 
 - 间隔写法同配置项的时长：`<整数><ms|s|m|h|d>`，如 `'5m'`、`'1h'`、`'1d'`。`'60s'` 与 `'1m'` 视为同一个调用。
 - 值是这一行所在桶的起点，UTC 微秒，Int64。
 - 按请求的 `query.timezone` 在当地时间上分桶：例如 `'1d'` 在 `Asia/Shanghai` 下按北京时间的零点切分。时区数据编译在程序里，不读取运行环境的时区文件。
 - 只能出现在 `SELECT`、`GROUP BY`、`ORDER BY` 中，并且作为一项本身出现。只对有记录的桶产生行，不补空桶。
+- 第一个参数是 `_timestamp`。查询系统表 `_reconciliation`（[第 6.2 节](#62-_reconciliation对账)）时也可以是 `window_start`：它同样是 UTC 微秒，分桶的方法相同。其他列，以及在别的表上用 `window_start`，回 HTTP 400，`reason` 为 `sql_unsupported`。在系统表上用 `histogram(_timestamp, …)` 回 `unknown_column`，因为系统表没有 `_timestamp` 列。
 
 ```sh
 curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKEN" -d '{"query": {
@@ -497,6 +499,15 @@ curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKE
 
 `1792483200000000` 是 2026-10-20T08:00:00Z，即北京时间 16:00。
 
+按北京时间逐日、按判定统计 `_reconciliation` 的时间窗（检索界面对账屏的逐日表就这样取数）：
+
+```sql
+SELECT histogram(window_start, '1d') AS day, verdict, count(*) AS n, sum(ts_sent) AS expected, sum(ts_durable) AS actual
+FROM _reconciliation WHERE dataset = 'default/app' GROUP BY day, verdict ORDER BY day
+```
+
+请求体里带 `"timezone": "Asia/Shanghai"`。
+
 ### 4.7 检索的错误
 
 `_search` 同时有多个问题时，大致按下面的顺序只报第一个：
@@ -504,7 +515,7 @@ curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKE
 1. `invalid_request`（400）：缺字段、类型不符、`size` 或 `from` 越界、时区名不认识。
 2. `invalid_time_range`（400）：`end_time` 不大于 `start_time`，或有负值。
 3. `invalid_sql`（400）：SQL 无法解析，或除空白、注释和 `;` 外什么都没有。
-4. `sql_unsupported`（400）：用到了子集以外的写法。
+4. `sql_unsupported`（400）：用到了子集以外的写法，或查询 `_field_profile` 时没有点名数据集（[第 6.4 节](#64-_field_profile字段概况)）。
 5. `stream_not_found`（400）：`FROM` 的数据集不存在，或名字不合规则。
 6. 数据集停用：`unsupported_format_version`（503）或 `internal`（500）。
 7. `too_many_queries`（429）：同时执行的查询数已达 `query.max_concurrency`。立即拒绝，不排队，可以稍后重试。
@@ -559,10 +570,11 @@ curl -sS "$AMBERLOG/api/default/app/_fields" -H "Authorization: Bearer $TOKEN"
 | `_ledger` | 一个数据集（数据资产台账） | 不影响有哪些行，只影响来源与对账汇总几列的统计范围 | `dataset` 升序 |
 | `_reconciliation` | 一个数据集的一分钟窗口（对账） | 只含 `window_start` 在范围内的窗口 | `window_start` 降序，再按 `dataset` 升序 |
 | `_alert_evaluations` | 一次告警评估 | 只含 `scheduled_at` 在范围内的评估 | `scheduled_at` 降序，再按 `rule` 升序 |
+| `_field_profile` | 一个数据集的一个字段（字段概况） | 决定取值情况与记录条数按哪些数据计算 | `dataset` 升序，再按 `field` 升序 |
 
 - 查询系统表时 `scan_*` 都是 0。
 - 系统表的数据由计数对象和评估记录生成，写出有延迟：写入或评估之后，约一分钟内出现在系统表里。
-- `_reconciliation` 与 `_ledger` 的 `WHERE` 里写了 `dataset = '<数据集>'`（以 `AND` 连接）时，只读这些数据集的数据，查询更快。`_alert_evaluations` 写 `rule = '<规则名>'` 同理。
+- `_reconciliation` 与 `_ledger` 的 `WHERE` 里写了 `dataset = '<数据集>'`（以 `AND` 连接）时，只读这些数据集的数据，查询更快。`_alert_evaluations` 写 `rule = '<规则名>'` 同理。查询 `_field_profile` 必须这样写 `dataset = '<数据集>'`。
 
 ### 6.1 `_ledger`：数据资产台账
 
@@ -617,6 +629,7 @@ curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKE
 | `ts_sent_sources` | Utf8 | 受判来源，即这一分钟以 `basis` 为 `timestamp` 上报过的来源 |
 | `ts_durable` | Int64 | 受判来源按 `_timestamp` 所在分钟统计的确认数之和（只计带了 `X-Amberlog-Source` 的写入） |
 | `verdict` | Utf8 | 判定结果，见下表 |
+| `silent_source_names` | Utf8 | 判定为 `silent`（上报中断）时，在该时间窗停报的来源名，按码点升序、以 `,` 连接；其他判定为 NULL |
 
 `verdict` 的取值（宽限期是配置项 `reconciliation.grace`，默认 5 分钟）：
 
@@ -698,6 +711,62 @@ curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKE
 ```
 
 规则每分钟评估一次，返回几行取决于实例已经运行了几分钟。
+
+### 6.4 `_field_profile`：字段概况
+
+`_field_profile` 对数据集的每个字段回答两件事：在查询的时间范围里有没有值；是不是只有一个取值。检索界面用它把字段栏分组（[检索界面与告警使用说明](ui-and-alerting.zh-CN.md)第 4.4 节）。
+
+Amberlog 用清单为每个热层数据文件记下的列统计（每一列的空值数、最小值、最大值），加上内存里还没写成文件的记录，算出各行。**它不读任何数据文件的内容。**
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `dataset` | Utf8 | `<org>/<stream>` |
+| `field` | Utf8 | 字段名 |
+| `type` | Utf8 | `Int64`、`Float64`、`Boolean` 或 `Utf8`，同 `_fields`（[第 5 节](#5-字段列表-_fields)） |
+| `record_count` | Int64 | 计入的记录数：范围内每个带列统计的热层数据文件的全部记录（整个文件计入，只有一部分在范围内时也是），加上内存里 `_timestamp` 在范围内的记录。同一数据集的各行相同 |
+| `value_count` | Int64 | 计入的记录中，这个字段不为 NULL 的条数 |
+| `cardinality` | Utf8 | `none`：计入的记录都没有值。`one`：计入的取值都相同。`many`：至少有两个不同的取值。`unknown`：判断不了，因为文件的统计里没有最小值或最大值（长于 256 字节的文本） |
+| `single_value` | Utf8 | `cardinality` 为 `one` 时，是那个取值的 JSON 文本（字符串带双引号，如 `"web"`；数字如 `3`；`true` 或 `false`）；否则为 NULL |
+| `uncovered_record_count` | Int64 | 范围内没有计入的记录数：冷层数据文件里的记录，以及没有列统计的热层数据文件（早期版本写的）里的记录。同一数据集的各行相同 |
+
+**行：**
+
+- 数据集里除 `_timestamp` 以外的每个字段一行，字段与类型同 `_fields` 所给。
+- 查询必须点名数据集：`WHERE` 里要有 `dataset = '<数据集>'`，与其余条件以 `AND` 连接。没有时回 HTTP 400，`reason` 为 `sql_unsupported`，因为那样要读全部数据集的清单。
+- 点名的数据集不存在或已停用时，没有它的行，不报错。
+- 持有令牌的请求可以查任何数据集，与其他系统表相同（第 1.3 节）。
+- 对象存储不可访问、读不到清单或冷层元数据时，回 HTTP 503，`reason` 为 `unavailable`，不用其余数据算出的结果作答。
+
+**怎样读：**
+
+- 跨在时间范围边上的文件整个计入，所以一个字段可能报成 `many`，而范围内其实只有一个取值。反过来不会：计入的记录里有两个不同的取值时，这个字段不会报成 `one` 或 `none`。
+- 冷层的数据还不计入，`uncovered_record_count` 写明范围内有多少条记录没有计入。
+
+例子：向新数据集 `web` 写入三条记录（不带 `_timestamp`，按到达时刻记），马上查最近 1 小时。
+
+```sh
+curl -sS -X POST "$AMBERLOG/api/default/web/_json" -H "Authorization: Bearer $TOKEN" -d '[
+  {"level": "info", "route": "/login", "region": "eu", "user": {"id": 42}},
+  {"level": "error", "route": "/login", "region": "eu"},
+  {"level": "warn", "route": "/pay", "region": "eu"}]'
+NOW=$(($(date +%s) * 1000000))
+curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKEN" -d '{"query": {
+  "sql": "SELECT field, value_count, cardinality, single_value FROM _field_profile WHERE dataset = '"'default/web'"'",
+  "start_time": '"$((NOW - 3600000000))"', "end_time": '"$((NOW + 1))"'}}'
+```
+
+```json
+{"took":47,"hits":[
+  {"field":"level","value_count":3,"cardinality":"many"},
+  {"field":"region","value_count":3,"cardinality":"one","single_value":"\"eu\""},
+  {"field":"route","value_count":3,"cardinality":"many"},
+  {"field":"user.id","value_count":1,"cardinality":"one","single_value":"42"}],
+ "total":4,"from":0,"size":100,"scan_records":0,"scan_files":0,"scan_bytes":0}
+```
+
+三条记录都在内存或刚写成的热层数据文件里，全部计入。`region` 三条都是 `"eu"`，所以是 `one`；`user.id` 只有一条有值。
+
+**覆盖范围**：数据在时间桶结束后 `lifecycle.lake_watermark`（缺省 72 小时）入湖、进入冷层。所以查询范围比最近约 3 天更早的部分不计入，计在 `uncovered_record_count` 里。[4.2 节](#42-成功响应)那几条 2026-10-20 的记录早已入湖，用它们查，各行的 `record_count` 为 0。
 
 ## 7. 错误结构
 
@@ -877,7 +946,7 @@ curl -sS "$AMBERLOG/iceberg/v1/amberlog/namespaces/default/tables/app" -H "Autho
 
 ## 10. 检索界面 `/ui`
 
-在浏览器里打开 `<Amberlog 地址>/ui`，可以检索、查看台账与对账。页面不要求令牌，页面里输入令牌后，由它代你调用上面的 `_search` 与 `_fields` 接口。页面不向外部地址发请求。
+在浏览器里打开 `<Amberlog 地址>/ui`，可以检索、查看台账与对账。页面不要求令牌，页面里输入令牌后，由它代你调用上面的 `_search` 与 `_fields` 接口。检索屏的字段栏用 `_field_profile`（第 6.4 节），对账屏在 `_reconciliation` 上用 `histogram(window_start, …)`（第 4.6 节）。页面不向外部地址发请求。
 
 ```sh
 curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' "$AMBERLOG/ui"

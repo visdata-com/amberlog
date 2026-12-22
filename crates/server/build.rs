@@ -1,5 +1,6 @@
 //! 构建时注入提交号，供 `amberlog --version` 与 `starting`/`ready` 日志使用（REQ-AMB-CFG-STARTUP-V2）。
-//! 取不到 git 信息时（如从源码包构建）用全零占位。
+//! 取值顺序：环境变量 `BUILD_GIT_COMMIT`（在没有 `.git` 的目录里构建时由调用方给出，如只同步了源码的构建机）、
+//! git、全零占位（两者都没有，如从源码包构建）。
 
 use std::path::Path;
 use std::process::Command;
@@ -13,9 +14,23 @@ fn git(args: &[&str]) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+fn is_commit(s: &str) -> bool {
+    (7..=40).contains(&s.len()) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// 调用方给出的提交号。设了却不合法（含空串）时让构建失败，不退回占位值：否则传错了也看不出来。
+fn commit_from_env() -> Option<String> {
+    println!("cargo:rerun-if-env-changed=BUILD_GIT_COMMIT");
+    let v = std::env::var_os("BUILD_GIT_COMMIT")?;
+    match v.to_str() {
+        Some(s) if is_commit(s) => Some(s.to_owned()),
+        _ => panic!("环境变量 BUILD_GIT_COMMIT 须为 7～40 位小写十六进制提交号，实际为 {v:?}"),
+    }
+}
+
 fn main() {
-    let commit = git(&["rev-parse", "--short=12", "HEAD"])
-        .filter(|s| s.len() >= 7 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    let commit = commit_from_env()
+        .or_else(|| git(&["rev-parse", "--short=12", "HEAD"]).filter(|s| is_commit(s)))
         .unwrap_or_else(|| "0000000".to_owned());
     println!("cargo:rustc-env=BUILD_GIT_COMMIT={commit}");
 

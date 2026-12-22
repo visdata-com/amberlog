@@ -11,7 +11,7 @@ use amberlog_common::dataset::Dataset;
 pub enum Target<'a> {
     /// 普通数据集（名称已合 `{stream}` 正则）。
     Stream(&'a Dataset),
-    /// 系统表（`_ledger`、`_reconciliation`、`_alert_evaluations`）。
+    /// 系统表（`_ledger`、`_reconciliation`、`_alert_evaluations`、`_field_profile`）。
     System(&'a str),
 }
 
@@ -35,6 +35,10 @@ pub trait Viewer: Send + Sync {
     /// REQ-AMB-GOV-LEDGER-V4、REQ-AMB-GOV-RECONCILIATION-V4）。
     fn sees(&self, dataset: &Dataset) -> bool;
 
+    /// 数据集 `dataset` 在主体对查询者的范围内（`_field_profile` 的行可见，REQ-AMB-QRY-FIELD-PROFILE-VISIBILITY；
+    /// 治理查看者的范围不算，该表给出数据的取值，REQ-AMB-AUTH-AUTHZ-V3-ROW-FILTER）。
+    fn queries(&self, dataset: &Dataset) -> bool;
+
     /// 主体对查询者与治理查看者这一角色集合的范围为全部（REQ-AMB-AUTH-AUTHZ-TERM-SCOPE-ALL；`_alert_evaluations` 中
     /// `target` 不是数据集的行只对这样的主体可见，REQ-AMB-ALR-EVALUATIONS-V2-ROW-VISIBLE）。
     fn sees_all(&self) -> bool;
@@ -50,6 +54,10 @@ impl Viewer for System {
     }
 
     fn sees(&self, _: &Dataset) -> bool {
+        true
+    }
+
+    fn queries(&self, _: &Dataset) -> bool {
         true
     }
 

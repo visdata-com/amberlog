@@ -9,8 +9,16 @@ const values = () => [
   { text: "warn", json: '"warn"', isString: true, n: "2" },
 ];
 
-test("空框无提示；会成为全文条件时最后一项为全文项", () => {
-  for (const input of ["", "  "]) assert.deepEqual(conditionHints(input, columns, noValues), []);
+test("空框列出全部字段名；会成为全文条件时最后一项为全文项", () => {
+  // 空框：全部字段名，没有运算、取值与全文项（REQ-AMB-UI-SEARCH-V15-INPUT-HINTS）
+  for (const input of ["", "  "]) {
+    const h = conditionHints(input, columns, noValues);
+    assert.deepEqual(h.map((x) => x.text), [...columns]);
+    assert.ok(h.every((x) => x.kind === "field"));
+  }
+  // 空框另给了先后（同字段栏）时按它；输入以后照旧按 columns
+  assert.deepEqual(conditionHints("", columns, noValues, ["level.name", "level"]).map((x) => x.text), ["level.name", "level"]);
+  assert.deepEqual(conditionHints("lev", columns, noValues, ["level.name", "level"]).map((h) => h.text), ["level", "level.name", "添加全文条件：lev"]);
   assert.deepEqual(conditionHints("lev", columns, noValues).map((h) => h.text), ["level", "level.name", "添加全文条件：lev"]);
   assert.deepEqual(conditionHints("timeout", columns, noValues), [
     { kind: "text", text: "添加全文条件：timeout", condition: { kind: "text", text: "timeout" } },

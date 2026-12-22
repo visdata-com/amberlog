@@ -1,0 +1,22 @@
+/* 筛选框（设计规范 3.18）：清空按钮叠在框内右端，有文字时才出现；出现时框的右内边距加宽，文字不压在按钮下面 */
+.filter-input { position: relative; display: flex; flex: 1; min-width: 0; }
+.filter-input > input { flex: 1; width: 100%; min-width: 0; padding-right: var(--space-2); }
+.filter-input.has-value > input { padding-right: 32px; }
+/* 带悬停提示的元素缺省 position: relative（style.css 的 [data-tip]），这里提高一级，按钮仍叠在框内右端 */
+.filter-input > .filter-clear[data-tip] {
+  position: absolute;
+  top: 50%;
+  right: var(--space-1);
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  transform: translateY(-50%);
+}
+.filter-input > .filter-clear:hover { color: var(--text); background: var(--line); }

@@ -1,5 +1,5 @@
 // SHA-256（FIPS 180-4）。浏览器的 `crypto.subtle` 只在安全上下文中可用（经 HTTP 访问非本机地址时没有），
-// 登录的 `code_challenge` 在那时用它算（REQ-AMB-UI-CONSOLE-V3-LOGIN-START）。
+// 登录的 `code_challenge` 在那时用它算（REQ-AMB-UI-CONSOLE-V17-LOGIN-START）。
 
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,

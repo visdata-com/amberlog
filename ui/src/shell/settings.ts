@@ -1,4 +1,4 @@
-// 三屏共用的设置：所选时区、外观、访问口令与它们的提示（REQ-AMB-UI-CONSOLE-V3 口令、时区、外观三组）。
+// 三屏共用的设置：所选时区、外观、访问口令与它们的提示（REQ-AMB-UI-CONSOLE-V17 口令、时区、外观三组）。
 
 import { createStore } from "../lib/store.ts";
 import { TOKEN_KEY } from "../lib/login.ts";
@@ -43,7 +43,7 @@ function initialTheme(): Theme {
 }
 
 export const settings = createStore({
-  screen: "search" as Screen,
+  screen: "ledger" as Screen,
   timezone: initialTimeZone(),
   theme: initialTheme(),
   /** 访问口令（口令框的当前内容）；只存当前标签页的会话存储（TOKEN-STORAGE）。 */

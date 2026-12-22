@@ -35,4 +35,5 @@ testing = []
 [dev-dependencies]
 # 集成测试（tests/）要用接口替身（amberlog_storage::testing），经自依赖只在测试构建里打开 testing。
 amberlog-storage = { path = ".", features = ["testing"] }
+async-trait.workspace = true
 tokio.workspace = true

@@ -44,11 +44,11 @@ pub struct Agg {
     pub arg: Option<(String, ColumnType)>,
 }
 
-/// 分组项：列，或 histogram 调用（间隔为微秒）。
+/// 分组项：列，或 histogram 调用（时间列与间隔，间隔为微秒）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroupKey {
     Column(String, ColumnType),
-    Histogram(i64),
+    Histogram(&'static str, i64),
 }
 
 /// 第二段内存表中的一列。
@@ -204,7 +204,7 @@ fn group_expr(g: &GroupKey, zone: &TimeZone) -> Expr {
     match g {
         GroupKey::Column(c, ColumnType::Float64) => zero_normalized(ident(c)),
         GroupKey::Column(c, _) => ident(c),
-        GroupKey::Histogram(interval) => crate::histogram::expr(*interval, zone),
+        GroupKey::Histogram(column, interval) => crate::histogram::expr(column, *interval, zone),
     }
 }
 

@@ -34,7 +34,7 @@ pub enum Denied {
 pub enum SearchTarget<'a> {
     /// 普通数据集。
     Stream(&'a Dataset),
-    /// 系统表（`_ledger`、`_reconciliation`、`_alert_evaluations`）。
+    /// 系统表（`_ledger`、`_reconciliation`、`_alert_evaluations`、`_field_profile`）。
     System(&'a str),
 }
 
@@ -132,7 +132,7 @@ impl Access {
                 .in_catalog_scope(stream)
                 .then_some(())
                 .ok_or(Denied::Absent),
-            EndpointKind::Search | EndpointKind::Metrics => Ok(()),
+            EndpointKind::Search | EndpointKind::Metrics | EndpointKind::Version => Ok(()),
         }
     }
 
@@ -199,6 +199,7 @@ impl Access {
         let (event, level, msg) = match status {
             StatusCode::FORBIDDEN => ("access_denied", Level::Warn, "request denied"),
             StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => return,
+            _ if !endpoint.is_access_class() => return,
             _ => {
                 let logged = match log_access {
                     LogAccess::None => false,

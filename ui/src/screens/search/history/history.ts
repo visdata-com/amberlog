@@ -1,4 +1,4 @@
-// 本地查询历史（REQ-AMB-UI-SEARCH-V2-HISTORY-SAVE、LOCAL-STORAGE）：每项的内容、记入与去重、存为 JSON 与读回。
+// 本地查询历史（REQ-AMB-UI-SEARCH-V15-HISTORY-SAVE、LOCAL-STORAGE）：每项的内容、记入与去重、存为 JSON 与读回。
 
 import type { Condition, FieldOp } from "../sql.ts";
 

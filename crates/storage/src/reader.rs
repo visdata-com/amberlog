@@ -202,6 +202,9 @@ impl StoreChain {
     /// 中能在这一步判出的。提示不存在时另做一次核对列举。
     pub(crate) async fn find_tail(&self, dataset: &Dataset) -> Result<Tail, ChainError> {
         self.check_gate(dataset)?;
+        // (c) 比较的是找链尾之前已知的最大编号，须在发出第一个请求之前取：查询找链尾不持提交的锁，探测到「下一个不存在」
+        // 之后本进程的提交可能恰好完成，那时再取就会把刚提交的快照当成丢失的
+        let known_before = self.known_max(dataset);
         let hint = self.read_hint(dataset).await?;
         let mut current = hint;
         loop {
@@ -230,7 +233,7 @@ impl StoreChain {
             // `manifest/`，所见有编号大于找链尾所得的快照（如 1 号快照已被快照回收）
             return Err(self.disable(dataset, DatasetState::ManifestUnreadable));
         }
-        if let Some(t) = self.known_max(dataset)
+        if let Some(t) = known_before
             && current.is_none_or(|c| c < t)
         {
             // (c)

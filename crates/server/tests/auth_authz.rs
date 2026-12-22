@@ -816,3 +816,35 @@ fn authz_access_event_reads_default() {
         assert!(!text.contains(q.token.as_str()), "access 记录含令牌原文");
     }
 }
+
+// ---------- 版本端点（V2） ----------
+
+/// REQ-AMB-AUTH-AUTHZ-V2-MATRIX-VERSION：六种角色中任一角色都可取版本号，不看范围。
+#[test]
+fn authz_version_any_role() {
+    let f = Fixture::new();
+    let w = ServiceToken::generate();
+    let m = ServiceToken::generate();
+    let s = authz::start(
+        &f,
+        &[
+            token_entry("w", &w, r#"[{ role = "writer", streams = ["app"] }]"#),
+            token_entry("m", &m, r#"[{ role = "metrics_reader" }]"#),
+        ],
+        &[],
+    );
+    let out = common::amberlog(f.root())
+        .arg("--version")
+        .output()
+        .expect("运行 amberlog --version");
+    let line = String::from_utf8_lossy(&out.stdout).trim_end().to_owned();
+    for t in [&w, &m] {
+        let r = get_as(&s, &t.bearer(), "/api/version");
+        assert_eq!(r.status, 200, "{}", r.text());
+        let version = r.json()["version"].as_str().expect("version").to_owned();
+        assert!(
+            line.starts_with(&format!("amberlog {version} (")),
+            "{version} 与 {line} 不符"
+        );
+    }
+}

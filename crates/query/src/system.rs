@@ -1,19 +1,22 @@
 //! 治理视图（Governance）：经 `_search` 查询的两张系统表 `_ledger` 与 `_reconciliation`
 //! （REQ-AMB-QRY-SEARCH-ENDPOINT-V4「系统表」、REQ-AMB-GOV-LEDGER-V3、REQ-AMB-GOV-RECONCILIATION-V3、ADR-0028），
 //! 告警评估记录的系统表 `_alert_evaluations`（REQ-AMB-QRY-SEARCH-ENDPOINT-V8、REQ-AMB-ALR-EVALUATIONS，见
-//! [`alert_evaluations`]），以及两表与后台判定共用的漏采判定（[`verdict`]、[`background`]；
+//! [`alert_evaluations`]），字段概况的系统表 `_field_profile`（REQ-AMB-QRY-SEARCH-ENDPOINT-V11、REQ-AMB-QRY-FIELD-PROFILE，见
+//! [`field_profile`]），以及两表与后台判定共用的漏采判定（[`verdict`]、[`background`]；
 //! REQ-AMB-GOV-MISSED-COLLECTION、ADR-0053 第 13 条）。
 //!
 //! 系统表现算、不落副本：每次作答从各数据集的 `_current`、当前快照（[`ChainReader`]）与已持久化的计数对象
 //! （[`CounterObjects`]）生成整张表，再交给与 stream 查询相同的执行步骤（WHERE、排序、`LIMIT`、`from`/`size`）。
-//! 不读桶 manifest 与数据文件，成功响应的三项扫描统计恒为 0。
+//! 不读数据文件，成功响应的三项扫描统计恒为 0（桶 manifest 只有 `_field_profile` 读，取其中的列统计）。
 //!
-//! 报告顺序（系统表另有一条）：请求体与 SQL 的各项错误在 [`crate::search::Engine::search`] 里先报完；此后没有
-//! `stream_not_found` 与数据集停用状态两位，直接按表的列集合绑定（`unknown_column`、`invalid_sql`），最后才读对象存储。
+//! 报告顺序（系统表另有一条）：请求体与 SQL 的各项错误在 [`crate::search::Engine::search`] 里先报完（含定义该表的块
+//! 规定以 `sql_unsupported` 响应的情形，[`check`]）；此后没有 `stream_not_found` 与数据集停用状态两位，直接按表的列集合
+//! 绑定（`unknown_column`、`invalid_sql`），最后才读对象存储。
 //!
 //! 行按主体过滤（REQ-AMB-QRY-SEARCH-ENDPOINT-V10、REQ-AMB-AUTH-AUTHZ-ROW-FILTER）：生成整张表时只取主体可见的行，再交给
 //! 执行步骤，所以 `WHERE`、聚合、排序与分页只作用于可见的行；过滤不产生错误。台账与对账只为可见的数据集读对象
-//! （[`Context::datasets`]），评估记录按 `target` 过滤、要读的对象不因主体而减少（见 [`alert_evaluations`]）。
+//! （[`Context::datasets`]），评估记录按 `target` 过滤、要读的对象不因主体而减少（见 [`alert_evaluations`]）；字段概况的
+//! 行只按主体查询者角色的范围判定可见（REQ-AMB-AUTH-AUTHZ-V3-ROW-FILTER，[`Viewer::queries`]）。
 //!
 //! 本模块只依赖窄接口：计数对象的读取由 amberlog-ingest 的治理计数提供、桶状态的判定由 amberlog-storage 的桶生命周期
 //! 提供，经接入面装配时接上（query 不依赖 ingest）。
@@ -21,6 +24,7 @@
 mod alert_evaluations;
 pub mod backfill;
 pub mod background;
+mod field_profile;
 mod ledger;
 mod reconciliation;
 pub mod verdict;
@@ -35,7 +39,9 @@ use amberlog_common::error::Reason;
 use amberlog_common::schema::ColumnType;
 use amberlog_storage::BoxFuture;
 use amberlog_storage::chain::{BucketRef, ChainReader};
+use amberlog_storage::cold::ColdReader;
 use amberlog_storage::gate::DatasetGates;
+use amberlog_storage::memtable::MemtableView;
 use amberlog_storage::registry::DatasetRegistry;
 use amberlog_storage::schema::{SchemaColumn, StreamColumns};
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
@@ -52,6 +58,7 @@ pub enum SystemTable {
     Ledger,
     Reconciliation,
     AlertEvaluations,
+    FieldProfile,
 }
 
 impl SystemTable {
@@ -61,6 +68,7 @@ impl SystemTable {
             "_ledger" => Some(SystemTable::Ledger),
             "_reconciliation" => Some(SystemTable::Reconciliation),
             "_alert_evaluations" => Some(SystemTable::AlertEvaluations),
+            "_field_profile" => Some(SystemTable::FieldProfile),
             _ => None,
         }
     }
@@ -71,6 +79,7 @@ impl SystemTable {
             SystemTable::Ledger => ledger::COLUMNS,
             SystemTable::Reconciliation => reconciliation::COLUMNS,
             SystemTable::AlertEvaluations => alert_evaluations::COLUMNS,
+            SystemTable::FieldProfile => field_profile::COLUMNS,
         }
     }
 
@@ -113,7 +122,18 @@ impl SystemTable {
             SystemTable::Ledger => &[("dataset", false)],
             SystemTable::Reconciliation => &[("window_start", true), ("dataset", false)],
             SystemTable::AlertEvaluations => &[("scheduled_at", true), ("rule", false)],
+            // REQ-AMB-QRY-FIELD-PROFILE-ORDER（Utf8 按字节比较即按码点比较）
+            SystemTable::FieldProfile => &[("dataset", false), ("field", false)],
         }
+    }
+}
+
+/// 定义系统表的块规定以 `sql_unsupported` 响应的情形（与子集校验同一位，先于按表的列集合绑定）：
+/// `_field_profile` 的查询须有点名数据集（REQ-AMB-QRY-FIELD-PROFILE-NAMED-REQUIRED）。不读对象存储。
+pub(crate) fn check(table: SystemTable, query: &Query) -> Result<(), QueryError> {
+    match table {
+        SystemTable::FieldProfile => field_profile::check(query),
+        SystemTable::Ledger | SystemTable::Reconciliation | SystemTable::AlertEvaluations => Ok(()),
     }
 }
 
@@ -206,6 +226,10 @@ pub(crate) struct Context<'a> {
     pub governance: &'a Governance,
     pub chain: &'a dyn ChainReader,
     pub gates: &'a DatasetGates,
+    /// 可见集（`_field_profile` 取数据集的当前 schema 与内存中的记录）。
+    pub memtable: &'a dyn MemtableView,
+    /// 冷层表的读取（`_field_profile` 取范围内冷层数据文件的记录数）。
+    pub cold: &'a dyn ColdReader,
     pub org: &'a str,
     pub start_time: i64,
     pub end_time: i64,
@@ -243,6 +267,7 @@ pub(crate) async fn table(
         SystemTable::AlertEvaluations => {
             alert_evaluations::table(cx, named(query, "rule").as_ref()).await
         }
+        SystemTable::FieldProfile => field_profile::table(cx, query).await,
     }
 }
 

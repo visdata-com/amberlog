@@ -20,4 +20,6 @@ test("总条数为各 n 之和，按整数相加不失真", () => {
 test("本页的行范围", () => {
   assert.equal(pageRows(100, 50), "第 101～150 行");
   assert.equal(pageRows(0, 0), null);
+  assert.equal(pageRows(1000, 100), "第 1,001～1,100 行");
+  assert.equal(pageRows(100, 50, "条"), "第 101～150 条");
 });

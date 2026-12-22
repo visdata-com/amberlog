@@ -4,191 +4,239 @@
 
 > Applies to Amberlog 0.1.0.
 
-This guide is for people who use Amberlog to search logs, look at data assets and reconciliation, and configure alerts. The first half describes the search UI in the browser. It has three screens: 检索 (Search), 台账 (Ledger) and 对账 (Reconciliation). The second half describes how to configure scheduled alerting and how to receive notifications.
+This guide is for people who use Amberlog to search logs, look at data assets and reconciliation, and configure alerts. The first half describes the search UI in the browser. It has three screens: 台账 (Ledger), 对账 (Reconciliation) and 检索 (Search). The second half describes how to configure scheduled alerting and how to receive notifications.
 
 In this release the search UI is in Chinese only, and the screenshots show the Chinese UI. This guide gives each Chinese label with its English meaning in parentheses at first use.
 
-The screenshots and outputs in this guide all come from one real run: local disk storage, synthetic test data, and the browser time zone set to Asia/Shanghai. The HTTP interface is in the [API reference](api.md). The configuration keys are in the [Configuration reference](configuration.md).
+The UI screenshots use synthetic sample data, with the browser time zone set to Asia/Shanghai. The outputs in the alerting part come from one real run (local disk storage, synthetic test data). The HTTP interface is in the [API reference](api.md). The configuration keys are in the [Configuration reference](configuration.md).
 
 ## 1. Open the UI
 
-Open `https://<Amberlog address>/ui` in a browser.
+Open `https://<Amberlog address>/ui` in a browser. The first screen is the Ledger screen. On the left of the top bar are the three screens: 台账 (Ledger), 对账 (Reconciliation) and 检索 (Search). On the right are the appearance switch, the help menu (question mark icon) and the 访问口令 (Access token) box.
 
-- Opening the page needs no token, and the page itself contains no data. You need the token only to query: enter the value of `auth.token` in the 口令 (Token) box at the top right.
+- Opening the page needs no token, and the page itself contains no data. You need the token only to query: enter the value of `auth.token` in the 访问口令 (Access token) box at the top right. When you query without a token, the result area shows a token entry. Enter the token there and click 进入 (Enter); the UI then runs the query.
 - The token is kept only in the current browser tab. Closing the tab clears it. The token is not written to the address bar, to cookies or to persistent browser storage. When the token is wrong or missing, the message 口令无效或未填写 (invalid or missing token) appears next to the token box.
-- 时区 (Time zone) sets the time zone in which the UI shows times. The default is the browser's time zone. Times are written as `YYYY-MM-DD HH:MM:SS.ffffff`, to the microsecond. Hover the mouse over a time to see it in UTC. To be easy to read, the time range summary and the histogram axis show times only to the second or minute; hover over the summary to see the start and end to the microsecond.
-- 外观 (Appearance) has three choices: follow the system, light and dark.
-- The browser keeps the time zone, the appearance and the query history, and uses them again the next time you open the UI.
+- The appearance has three choices: follow the system, light and dark. Switch it in the top bar.
+- The help menu has 关于 (About), which shows the version and the commit ID of the server. On the Search screen, the help menu also has 使用指引 (Guide), which points out, step by step, the controls that you use for a search.
+- Times are shown in the selected time zone. The default is the browser's time zone. To change the time zone, click 自定义 (Custom) in the time range control and select it in the panel, or click the time zone name in the provenance line above the results. The full form of a time is `YYYY-MM-DD HH:MM:SS.ffffff`, to the microsecond. To be easy to read, tables show times in a short form, such as `12-14 05:35`. Hover the mouse over a time to see the full time, the UTC offset and the time in UTC.
+- The browser keeps the time zone, the appearance, whether the histogram and the field panel are hidden, the columns that you chose for each dataset, and the query history, and uses them again the next time you open the UI.
 - The scripts, styles and fonts that the page needs are all inside the page. The page does not access any address other than Amberlog, so it also works on an internal network.
-- Each screen has its own address: `/ui/search`, `/ui/ledger` and `/ui/reconciliation` (`/ui` shows the Search screen). You can bookmark a screen, stay on it after a reload, and use the browser's Back and Forward buttons to move between screens.
+
+### 1.1 Views and addresses
+
+The **view** of a screen is what the screen queries: the dataset, the time range, the conditions or the SQL, and 只看需留意 (Needs attention only). The view is written in the query string of the address.
+
+- The addresses of the three screens are `/ui/ledger`, `/ui/reconciliation` and `/ui/search` (`/ui` shows the Ledger screen).
+- Send the address to someone else. When they open it and enter a token, they see the same view. The token is not put into the address.
+- Each change of the view adds one entry to the browser history. Use the browser's Back and Forward buttons to return to an earlier view. If that view is different, the UI queries again; if it is the same, the UI sends no request.
 - Switching between the three screens sends no request. Each screen keeps the inputs and results it already has.
 
-## 2. Search screen
+### 1.2 Changes query at once
 
-![Search screen: dataset app, last 1 hour, histogram and result table](images/ui-search.png)
+The Ledger and Reconciliation screens have no Query button, and on the Search screen you do not need to click 查询 (Query) in condition mode: when you select a quick time range, settle on a dataset, or add or delete a condition, the UI queries at once. Only in SQL mode on the Search screen does a change take effect when you click 查询 (Query) (section 4.6).
 
-### 2.1 Select a dataset and a time range
+- The time range control is a row of quick choices followed by 自定义 (Custom). Click 自定义 (Custom) to open a panel: enter the start and the end, select the time zone, and click 应用 (Apply).
+- Type the start and the end as `YYYY-MM-DD HH:MM`, `YYYY-MM-DD HH:MM:SS` or with fractional seconds; the UI reads them in the selected time zone. You can also type a time with `Z` or an offset such as `+08:00`, for example `2026-10-16T09:00:00Z`; the UI reads it with that offset. When a box is empty or not in a valid form, or the start is not earlier than the end, the panel shows 时刻格式无效 (invalid time format) and the UI does not query.
+- With a quick choice (such as 7 天, 7 days), each query takes the range at the moment it is sent. The **provenance** next to the results gives the start and end that this query actually used, the time zone, and the time at which the result was obtained.
 
-1. In the dataset box at the top left, select or type the name of a dataset, for example `app`. The suggestions come from the ledger.
-2. Click the time range summary to the left of 查询 (Query) to open the time range panel.
-   - The 相对时间 (Relative) tab has the quick choices: the last 15 minutes, 1 hour, 6 hours, 24 hours, 7 days and 30 days. The default is the last 1 hour. The range is taken at the moment you click 查询 (Query).
-   - The 绝对时间 (Absolute) tab has a start box and an end box. Type times directly, as `YYYY-MM-DD HH:MM`, `YYYY-MM-DD HH:MM:SS` or with fractional seconds; the UI reads them in the selected time zone. You can also type a time with `Z` or an offset such as `+08:00`, for example `2026-10-16T09:00:00Z`; the UI reads it with that offset. The calendar only fills in the date part of a box.
-   - The start must be earlier than the end. When a box is empty or not in a valid form, or the start is not earlier than the end, clicking 查询 (Query) shows 时刻格式无效 (invalid time format) in the result area and sends no query.
-   - Selecting a time range does not send a query. Press Esc, click outside the panel or click × to close it; your selection is kept.
-   - The summary shows times to the second. Hover over it to see the start and end to the microsecond. After you query with a relative range, the summary shows the start and end that this query actually used.
-3. Click 查询 (Query).
+### 1.3 Waiting, canceling and errors
 
-Above the results, the UI shows the total count, the row range of this page, the time taken and the amount scanned. Each page has 100 rows. Use 上一页 (Previous) and 下一页 (Next) to move between pages.
+The three screens follow the same rules:
 
-### 2.2 Condition mode
-
-In condition mode, type a condition into the condition box and press Enter. The condition becomes a chip in the condition box. Several conditions are combined with AND. You can delete each chip separately.
-
-| Input | Becomes |
-|---|---|
-| `level = error` | A field condition. The operator can be `=`, `!=`, `<`, `<=`, `>`, `>=` or `LIKE` |
-| `user.name IS NULL`, `user.name IS NOT NULL` | The field is null or is not null |
-| `timeout` | A full-text condition: any text field contains this word |
-| `"level = error"` | Put in double quotes, the whole text is a full-text condition |
-
-- How values are compared: when the field has a text type, the `500` in `code = 500` is compared as text. When the field has a numeric type, it is compared as a number. When you put the value in double quotes, for example `code = "500"`, it is always compared as text. When the operator is `LIKE`, the value is always text.
-- While you type, the UI suggests field names and operators. When the field panel already shows the common values of a field (section 2.4), the UI also suggests these values. When the text you typed would be added as a full-text condition, the last suggestion is 添加全文条件：<text> (add a full-text condition).
-- Input that is not finished is not added when you press Enter; a message next to the condition box says what to complete. Examples: `status >=` (no value), `level IS` (unfinished operator), `"abc` (only an opening quote).
-- Text in the condition box that you have not added with Enter is added as a condition first when you click 查询 (Query) or switch to SQL. If it is not finished, the UI stops: it does not query or switch.
-- A condition that you added or deleted but have not queried yet shows as a dashed chip, and a dot appears next to 查询 (Query). The change takes effect only after you click 查询 (Query).
-
-![Condition mode: level = error and full-text timeout, with the matched word highlighted](images/ui-search-conditions.png)
-
-Full-text search has no index. It scans all the text in the time range:
-
-- When you add the first full-text condition, a time range longer than 24 hours is automatically reduced to the last 24 hours.
-- With a full-text condition, the time range is at most 7 days. Above that, 查询 (Query) is not available. First narrow the range with field conditions, or query in parts.
-
-### 2.3 Histogram
-
-In condition mode, the bar chart above the results shows the number of records in each time interval. The bottom right corner shows how much time each bar represents.
-
-- Click one bar, or drag across several bars, to set the time range to that interval and query again.
-- 收起分布图 (Hide histogram) hides the chart. While it is hidden, the UI does not request histogram data. When you click 显示分布图 (Show histogram) again, the UI fetches the histogram for the most recent query.
-- When you write SQL by hand, the UI draws no histogram.
-
-### 2.4 Result table and field panel
-
-- Click the `_timestamp` column header to switch between newest first and oldest first.
-- You can hide each column. This applies only while the page stays open.
-- The parts of the results that match a full-text condition are highlighted.
-
-The field panel on the left lists all fields of the current dataset. The fields are grouped by the part of the name before the first `.`. Each field has a type mark in front of it.
-
-- Click a field to list its 10 most common values, with counts, under the conditions and time range of the most recent query. This works only in condition mode.
-- Each value has `=` and `≠` next to it. Click one to add the matching condition.
-- When a field has too many values and counting them goes over the memory limit, the UI shows 取值太多，无法统计 (too many values to count).
-
-![Field panel: the common values of http.uri expanded](images/ui-search-fields.png)
-
-### 2.5 Record detail
-
-Click a row of the result table to open the detail of that record on the right.
-
-- The 字段 (Fields) tab lists all fields, with `message` first and the others by group. Each field has = 加入 (= add) and ≠ 排除 (≠ exclude). An added condition shows as a dashed chip. Click 关闭并查询 (Close and query) to apply it.
-- The 原始 JSON (Raw JSON) tab shows the record exactly as it is in the search response.
-- Press ↑ or ↓ to move to the previous or next record.
-- 看前后记录 (Show surrounding records) shows about 20 records before this record and about 20 after it (each within 1 hour), so that you can see the context. By default it does not apply the current conditions. When you select 保留当前条件 (Keep current conditions), it shows only the records that match the conditions. 返回检索结果 (Back to search results) returns to the original results. This works only in condition mode.
-
-![Record detail: the Fields tab](images/ui-search-detail.png)
-
-### 2.6 SQL mode
-
-Click SQL to switch to SQL mode and write SQL directly. When you switch from condition mode, the UI writes the current conditions as the equivalent SQL.
-
-![SQL mode: counts grouped by level](images/ui-search-sql.png)
-
-- The supported SQL is in section 4.3 of the [API reference](api.md). For unsupported SQL, the UI shows 查询写法有误 (invalid query) and the reason. For example, the `round` function is not supported.
-- The time boxes at the top still set the time range.
-- The UI draws no histogram, and you cannot sort the results by a column header.
-- When you switch from SQL mode back to condition mode, the UI discards the SQL you changed. It asks you to confirm first.
-
-### 2.7 Query history
-
-Each query is added to 查询历史 (Query history), which the browser keeps. Select an entry to restore the search screen to the settings of that query. 清空查询历史 (Clear query history) deletes all entries.
-
-### 2.8 Error messages
+- When a query has no result after 2 seconds, the UI shows the elapsed seconds and 取消 (Cancel). After you cancel, the server can still be running the query. If you query again at once, the UI can report that the service is busy.
+- On an error, the message appears at the top of the result area. The earlier results stay where they are, fade, and are labeled 下面是上一次查询的结果 (below are the results of the previous query) with the time at which they were obtained. The UI labels the old results in the same way when an input has changed but no new query has run (for example, you changed the SQL but have not clicked 查询 (Query)).
+- When the response has a request ID, the message also shows 请求编号 (Request ID). You can select and copy it and give it to the operators to search the log.
 
 | Message | Cause and what to do |
 |---|---|
 | 口令无效或未填写 (invalid or missing token) | The token is wrong or missing |
 | 查询写法有误 (invalid query) | The SQL or the condition is not supported. The reason is listed below the message |
 | 这次查询需要的内存超过上限 (this query needs more memory than the limit) | Narrow the time range, or remove the full-text conditions and use field conditions |
-| 服务繁忙：同时执行的查询已满 (service busy: the concurrent query limit is reached) | The number of queries running at the same time has reached the limit. Query again after the countdown ends |
-| 暂时无法读取数据 (data temporarily unreadable) | Object storage is not accessible, or the service is stopping |
-| 无法连接服务 (cannot connect to the service) | The browser cannot connect to Amberlog |
+| 服务繁忙：同时执行的查询已满 (service busy: the concurrent query limit is reached) | The number of queries running at the same time has reached the limit. The UI does not query until the countdown ends |
+| 暂时无法读取数据 (data temporarily unreadable) | Object storage is not accessible, or the service is stopping. The message has 重试 (Retry) |
+| 请求失败 (request failed) | Another error. The HTTP status code is shown. The message has 重试 (Retry) |
+| 无法连接服务 (cannot connect to the service) | The browser cannot connect to Amberlog. The message has 重试 (Retry) |
 
-When a query has no result after 3 seconds, the UI shows the elapsed seconds and 取消 (Cancel). After you cancel, the server can still be running the query. If you query again at once, the UI can report that the service is busy.
+### 1.4 Values that need attention
 
-## 3. Ledger screen
+The three verdicts 缺失 (Missing), 重复 (Duplicate) and 上报中断 (Reporting stopped) (section 3.2) **need attention**. On the Ledger and Reconciliation screens, their non-zero window counts, their verdict labels and non-zero differences are shown in bold, with a diamond mark ◆, in amber. Other values are not emphasized, and cells whose value is 0 use a lighter text color. The UI does not use green or red for verdicts. When nothing needs attention, the UI writes no conclusion; it only shows the values as usual.
 
-The ledger screen shows an overview of each dataset. Select a time range (the default is the last 24 hours) and click 查询 (Query).
+## 2. Ledger screen
 
-![Ledger screen](images/ui-ledger.png)
+![Ledger screen: two datasets need attention, the payments row is expanded](images/ui-ledger.png)
 
-| Column | Meaning |
-|---|---|
-| 状态 (Status) | 未停用 (Active), or 已停用 (Disabled) because of an incompatible format version or an unreadable manifest |
-| 首条数据时间, 末条数据时间 (First record time, Last record time) | The earliest and latest `_timestamp` in the dataset |
-| 条数, 字节数 (Records, Bytes) | The hot tier and the cold tier together |
-| 所在层 (Tier) | 热层 (hot tier), 热层（待入湖） (hot tier, pending lake entry), 冷层 (cold tier), 热层与冷层 (hot and cold tier) |
-| 待入湖条数 (Records pending lake entry) | The number of records that are due for lake entry but have not entered the lake yet |
-| 保留期, 到期日 (Retention, Expiry date) | Shown only when `retention.period` is set. The expiry date is the time when the earliest data expires |
-| 来源 (Sources) | The sources that reported sent counts by send time within the time range (section 4.1) |
-| 对账状态 (Reconciliation status) | 三方 (three-way): there are sent counts by send time. 两方（发送计数缺失） (two-way, sent counts missing): there are none. 计数不可读 (counts unreadable) |
-| 各判定的时间窗数 (Windows per verdict) | The number of minutes with each verdict within the time range. Verdicts are described in section 4.2 |
-| 上报中断的来源数, 按时间戳上报的来源 (Silent sources, Sources reporting by timestamp) | See section 4.2 |
+The Ledger screen shows an overview of each dataset. The quick time ranges are 24 小时 (24 hours), 7 天 (7 days) and 30 天 (30 days). The default is 7 days. The screen queries when it opens, and queries again when you change the time range. The time range affects only the reconciliation columns (the window counts for each verdict). The record count, storage, earliest and latest columns cover all data; the provenance says 条数与存储是全部数据 (record count and storage cover all data).
 
-Each row has two links on the right. 对账 (Reconciliation) switches to the reconciliation screen for this dataset and the same time range. 检索 (Search) switches to the search screen for this dataset. The ledger screen is read-only. You cannot change anything on it.
-
-The ledger lists all datasets. Everyone who has the token can see this list.
-
-## 4. Reconciliation screen
-
-The reconciliation screen lists the counts of one dataset minute by minute: how many records the collector says it sent, how many Amberlog received and confirmed, and whether the two match. Select a dataset and a time range, and click 查询 (Query). Select 只看非一致 (Only non-consistent) to list only the minutes whose verdict is not 一致 (Consistent).
-
-![Reconciliation screen: only non-consistent minutes](images/ui-reconciliation.png)
-
-### 4.1 Give reconciliation its data
-
-Reconciliation depends on the collector reporting how many records it sent. When the collector only writes and does not report, the reconciliation screen has only the received count and the confirmed count.
-
-1. Send each ingestion request with the request header `X-Amberlog-Source: <source>`, for example the machine name (section 2.5 of the [API reference](api.md)).
-2. Every minute, the collector reports with `_sent` how many records it sent for this source (section 3 of the [API reference](api.md)).
-   - `basis` is `timestamp`: the count is by the minute of each record's `_timestamp`. Only these reports take part in the verdicts.
-   - `basis` is `delivery` (the default): the count follows the collector's own convention. It is only shown next to the received count, in the 发送数 (Sent) column.
+- **Conclusion line**: when some datasets need attention, the line above the table says `<N> 个数据集需要留意` (N datasets need attention) and lists at most 5 of them, by the number of windows that need attention, from most to fewest, each with its Missing, Duplicate and Reporting stopped window counts. Click a dataset name to switch to the Reconciliation screen for that dataset and the same time range, showing only what needs attention.
+- **Totals**: the number of datasets (and how many of them are two-way), the number of windows in the selected range (by verdict), the number of records and the storage of all data, and the time span of the data. The table also has a totals row at the bottom, which stays visible when you scroll.
+- **Table**: rows that need attention come first. Click a column header to sort by that column in ascending order; click it again for descending order.
 
 | Column | Meaning |
 |---|---|
-| 窗口起点 (Window start) | The start of this minute |
-| 发送数, 发送来源 (Sent, Sending sources) | The sum of the sent counts reported by send time, and their sources. When there is no report, the UI shows 未上报 (not reported) |
-| 接收数, 本地持久化确认数 (Received, Locally persisted confirmed) | The number of records assigned to this minute by the time when Amberlog received the request |
-| The two 差值 (difference) columns | Sent count minus received count, and received count minus confirmed count |
-| 按时间戳的发送数, 按时间戳的确认数 (Sent by timestamp, Confirmed by timestamp) | The two numbers that the verdict compares, counted by the minute of `_timestamp` |
-| 判定 (Verdict) | See section 4.2 |
+| 数据集 (Dataset) | Tags next to the name: 两方 (Two-way; hover to see 发送计数缺失, sent counts missing), 计数不可读 (Counts unreadable), 已停用 · 格式版本不兼容 (Disabled · incompatible format version), 已停用 · 清单不可读 (Disabled · manifest unreadable) |
+| 对账 · 所选范围内各判定的时间窗数 (Reconciliation · windows by verdict in the selected range) | 缺失 (Missing), 重复 (Duplicate), 上报中断 (Reporting stopped), 一致 (Consistent), 待定 (Pending), 不可判定 (Undeterminable). For the verdicts, see section 3.2 |
+| 条数 (Records), 存储 (Storage) | Hot tier and cold tier together. Hover to see the raw value |
+| 最早 (Earliest), 最新 (Latest) | The earliest and the latest `_timestamp` in the dataset |
+| 所在层 (Tier) | 热层 (Hot), 热层（待入湖） (Hot, pending lake entry), 冷层 (Cold), 热层与冷层 (Hot and cold) |
+| 保留期 (Retention) | Only when `retention.period` is configured; otherwise 未设期限 (not set) |
 
-### 4.2 How to read the verdicts
+Click a row to expand its details below it: 来源 (Sources), 按时间戳上报的来源 (Sources reporting by timestamp), 上报中断的来源数 (Sources whose reporting stopped), 待入湖条数 (Records pending lake entry), 最早数据到期 (Earliest data expires), 状态 (Status) and 对账状态 (Reconciliation status). Expanding and collapsing send no request.
+
+Each row has two links on the right. The magnifier switches to the Search screen for this dataset. The arrow switches to the Reconciliation screen for this dataset and the same time range.
+
+The Ledger screen is read-only. You cannot change anything on it. The ledger lists all datasets, and anyone who has the token can see this list. It lists at most 1000 datasets; at the limit it shows 结果已达本页上限 1000 行 (the result has reached the page limit of 1000 rows).
+
+## 3. Reconciliation screen
+
+![Reconciliation screen: payments, last 7 days, the newest segment expanded](images/ui-reconciliation.png)
+
+The Reconciliation screen looks at one dataset: how many records the collectors say they sent, how many Amberlog confirmed it wrote, and whether the two agree. Select or type a dataset at the top left; the UI queries as soon as you select it. The quick time ranges are 24 小时 (24 hours), 7 天 (7 days) and 30 天 (30 days). The default is 7 days. 全部 (All) and 只看需留意 (Needs attention only) switch what the segments and the daily table list.
+
+### 3.1 Get data for reconciliation
+
+Reconciliation depends on collectors reporting how many records they sent. If you only ingest and do not report, the screen has only the received and the write-confirmed counts.
+
+1. Send ingestion requests with the request header `X-Amberlog-Source: <source>`, for example the name of a machine (section 2.5 of the [API reference](api.md)).
+2. Have the collector report every minute, with `_sent`, how many records this source sent (section 3 of the [API reference](api.md)).
+   - `basis` is `timestamp`: counted by the minute that contains the `_timestamp` of the record. Only these reports take part in the verdicts.
+   - `basis` is `delivery` (the default): counted the way the collector defines. These counts are only shown in the 来源发出 (Sent by source) column, next to the received count.
+
+### 3.2 How to read the verdicts
+
+Reconciliation uses one-minute **windows**. Each window has one verdict:
 
 | Verdict | Meaning |
 |---|---|
-| 待定 (Pending) | The grace period (`reconciliation.grace`, default 5 minutes) after the end of this minute has not passed yet, or a source is still resending. No conclusion yet |
-| 一致 (Consistent) | For each source that reports by timestamp, the confirmed count equals the sent count it reported |
-| 缺失 (Missing) | For some source, the confirmed count is less than the sent count it reported |
-| 重复 (Duplicate) | Nothing is missing, but for some source the confirmed count is more than the sent count it reported |
-| 上报中断 (Silent) | A source reported in the previous 24 hours, but did not report for this minute |
-| 不可判定 (Undeterminable) | No source reported by timestamp for this minute, and no source is silent |
+| 待定 (Pending) | The grace period after the end of the window (`reconciliation.grace`, default 5 minutes) has not passed, or a source can still be resending. No verdict yet |
+| 一致 (Consistent) | For every source that reported by timestamp, the write-confirmed count equals the count that it reported as sent |
+| 缺失 (Missing) | For at least one source, the write-confirmed count is less than the count that it reported as sent |
+| 重复 (Duplicate) | Nothing is missing, but for at least one source, the write-confirmed count is greater than the count that it reported as sent |
+| 上报中断 (Reporting stopped) | A source reported within the previous 24 hours but did not report for this window |
+| 不可判定 (Undeterminable) | No source reported by timestamp for this window, and no reporting stopped |
 
-When you read the verdicts, know these points:
+When you read the verdicts, keep in mind:
 
-- A verdict only compares the count that the collector reported with the count that Amberlog confirmed. 一致 (Consistent) means the two are equal. It does not prove that the collector missed no logs. 缺失 (Missing) means the two are not equal. Look for the cause at the collector.
-- The verdict is calculated at query time from the counts at that time. When late records arrive and fill the gap, 缺失 (Missing) changes to 一致 (Consistent). After you write historical data, wait one grace period before the verdicts are stable.
-- A record is added to the locally persisted confirmed count when it is written to the local WAL and acknowledged. The count does not show losses after that point, for example records not yet committed when the local disk is damaged. The reconciliation screen always shows this note at the top.
-- The UI does not use colors to tell verdicts apart. Read the text.
+- A verdict only compares the counts that the collectors reported with the counts that Amberlog confirmed. 一致 (Consistent) means that the two are equal. It does not prove that the collector missed no logs. 缺失 (Missing) means that the two differ. Look for the cause at the collector.
+- Amberlog computes the verdict at query time, from the counts at that time. When late records fill the gap, 缺失 (Missing) changes to 一致 (Consistent). After you backfill historical data, wait one grace period before the verdicts become stable.
+- The write-confirmed count counts a record when it is written to the local write-ahead log (WAL) and acknowledged. It does not reflect later losses, such as records not yet committed when the local disk fails.
+- 判定的含义 (What the verdicts mean; the question mark icon at the top right of the summary) opens a panel with a description of each verdict and the two notes above. The marks on the 判定 (Verdict) and 写入确认 (Write-confirmed) column headers of the per-minute details refer to those two notes.
+
+### 3.3 What the screen shows
+
+From top to bottom:
+
+- **Summary**: when some segments need attention, it starts with `<S> 段需要留意` (S segments need attention). Then come the total number of windows and the number of windows for each of the six verdicts.
+- **Time band**: a band below the summary covers the selected time range from left to right. Periods that contain windows that need attention are marked in amber. Hover over a period to see its start and its window count for each verdict. Click a marked period to expand the newest segment that overlaps it.
+- **Segments that need attention**: windows that need attention, have the same verdict and follow each other in time form a **segment**. Segments are listed from newest to oldest, one per row: the verdict, the start and end, the number of windows, 应有 (Expected), 实有 (Actual) and 差 (Difference). The newest segment is expanded by default. At most the newest 50 segments are listed.
+- **Daily table**: one row per day, from newest to oldest: the window count for each of the six verdicts, and 应有 (Expected), 实有 (Actual) and 差 (Difference), counted only over windows with a verdict (一致, 缺失, 重复). The table has a totals row at the bottom. With 只看需留意 (Needs attention only), the daily table lists only the days that have windows that need attention.
+
+Click a segment or a day to expand its **per-minute details** below it. Expanding a segment sends no request. Expanding a day queries the windows of that day: with 全部 (All), the windows whose verdict is not 一致 (Consistent); with 只看需留意 (Needs attention only), only the windows that need attention. The details show at most 12 rows at a time; click 显示全部 (Show all) for the rest.
+
+![The What the verdicts mean panel](images/ui-reconciliation-legend.png)
+
+The columns of the per-minute details:
+
+| Column | Meaning |
+|---|---|
+| 时间窗 (Window) | The start of the minute |
+| 判定 (Verdict) | See section 3.2 |
+| 判定依据 · 按记录时间 (Basis of the verdict · by record time): 应有 (Expected), 实有 (Actual), 差 (Difference) | The two counts that the verdict compares, counted by the minute that contains `_timestamp`: the sent count reported by timestamp, the write-confirmed count of those records, and Actual minus Expected. Expected shows 未上报 (not reported) when there is no report |
+| 参考 · 按到达时间 (Reference · by arrival time): 来源发出 (Sent by source), 发出来源 (Sending sources) | The sum of the sent counts reported by send time (`basis` `delivery`), and those sources. Shows 未上报 (not reported) when there is no report |
+| 参考 · 按到达时间 (Reference · by arrival time): 平台接收 (Received), 写入确认 (Write-confirmed) | The number of records assigned to this minute by the time Amberlog received the request |
+
+Each segment, each day of the daily table and each per-minute row has a magnifier. It switches to the Search screen for this dataset and the time of that segment, day or minute.
+
+## 4. Search screen
+
+![Search screen: dataset app, last 1 hour, histogram and result table](images/ui-search.png)
+
+### 4.1 Dataset and time range
+
+- In the dataset box at the top left, select or type the name of a dataset, for example `app`. The suggestions come from the ledger. The UI queries as soon as you select it.
+- The quick time ranges in the row are 15 分钟 (15 minutes), 1 小时 (1 hour), 24 小时 (24 hours) and 7 天 (7 days). The default is 1 hour. The 自定义 (Custom) panel also has 6 小时 (6 hours) and 30 天 (30 days), and the start and end boxes (section 1.2).
+- Above the results, the UI shows the total count and the provenance (the dataset, the start and end actually used, the time zone, and the time at which the result was obtained). The information icon next to them shows the time taken and the amount scanned. Each page has 100 rows. Use the left and right arrows to move between pages; the row range of this page is shown next to them.
+- When there is no result, the UI shows 无结果 (no results) and a way forward: with conditions, 可以去掉一个条件，或放宽时间范围 (remove a condition, or widen the time range); without conditions, when the newest record of the dataset is earlier than the queried range, the time of that newest record; otherwise 可以放宽时间范围 (widen the time range).
+
+### 4.2 Conditions
+
+Type a condition into the condition box and press Enter. The condition becomes a chip in the condition box, and the UI queries at once. Several conditions are combined with AND. Click × on a chip to delete it; the UI queries again at once.
+
+| Input | Becomes |
+|---|---|
+| `level = error` | A field condition. The operator can be `=`, `!=`, `<`, `<=`, `>`, `>=` or `LIKE` |
+| `user.name IS NULL`, `user.name IS NOT NULL` | The field is null or is not null |
+| `timeout` | A full-text condition: any text field contains this word. The chip reads 全文 timeout (full text timeout) |
+| `"level = error"` | Put in double quotes, the whole text is a full-text condition |
+
+- How values are compared: when the field has a text type, the `500` in `code = 500` is compared as text. When the field has a numeric type, it is compared as a number. When you put the value in double quotes, for example `code = "500"`, it is always compared as text. When the operator is `LIKE`, the value is always text.
+- While you type, the UI suggests field names and operators. When the field panel already lists the common values of a field (section 4.4), the UI also suggests these values. When the text you typed would be added as a full-text condition, the last suggestion is 添加全文条件：<text> (add a full-text condition).
+- Input that is not finished is not added when you press Enter; a message next to the condition box says what to complete. Examples: `status >=` (no value), `level IS` (unfinished operator), `"abc` (only an opening quote).
+- Typing in the box alone does not query. Text in the condition box that you have not added with Enter is added as a condition first when you click 查询 (Query), and then the UI queries.
+- Keys: when the focus is not in an input box, `/` moves the focus to the condition box. When the condition box has no text, Backspace deletes the last condition, and Enter does the same as 查询 (Query).
+
+Full-text search has no index. It scans all the text in the time range:
+
+- When you add the first full-text condition, a time range longer than 24 hours is reduced to 24 hours. A note below the time range control says what the range was, what it is now and why, and has 恢复 (Restore): click it to set the original range back and query again.
+- With a full-text condition, the time range is at most 7 days. Above that, the UI does not query and shows 含全文检索时，时间范围最多 7 天。可以先用字段条件缩小，或分段查询 (with full-text search, the time range is at most 7 days; narrow it with field conditions first, or query in parts).
+
+![Conditions: level = error and full-text timeout; the time range reduced from 7 days to 24 hours; the matched word highlighted](images/ui-search-conditions.png)
+
+### 4.3 Histogram
+
+The bar chart above the results shows the number of records in each time interval. Its top right corner shows 每柱 <interval> (each bar is <interval>). Hover over a bar to see the start of its interval and its record count.
+
+- Click one bar, or drag across several bars, to set the time range to that interval and query again. After that, 回到上一个时间范围 (Back to the previous time range) appears above the results. If you zoomed in several times, you can go back the same number of times.
+- 收起分布图 (Hide histogram) hides the chart. While it is hidden, the UI does not request histogram data. 显示分布图 (Show histogram) shows it again and fetches the histogram for the most recent query.
+- In SQL mode the UI draws no histogram.
+
+### 4.4 Result table and field panel
+
+- By default the result table has three columns: `_timestamp`, a distinguishing field and `message` (`body` when there is no `message`). The distinguishing field is the text field in the 有多个取值 (Several values) group (see below) that has a value in the most records.
+- Click the `_timestamp` column header to switch between newest first and oldest first.
+- Each field in the field panel and in the record detail has 加为列 (Add as column), and each column header has 移出这一列 (Remove this column). The browser keeps the chosen columns for each dataset.
+- The parts of the results that match a full-text condition are highlighted. Long content is cut short; hover to see all of it.
+
+The field panel on the left lists the fields of the current dataset. Each field has a type mark in front of it, and the box at the top filters fields by name. The panel divides the fields into three groups by the **field profile** (whether each field has values in the selected time range, and how many different values):
+
+- **有多个取值 (Several values)**: the fields that you can filter by. When only some records have a value, the share of records with a value is shown next to the name, for example `60%`.
+- **只有一个取值 (One value)**: the value is shown next to the name.
+- **没有值 (No values)**: collapsed to one line by default. Click it to expand.
+
+The field profile comes from the system table `_field_profile` on the server (section 6.4 of the [API reference](api.md)). It is computed from the column statistics of the data files, without reading the data. A file that crosses the edge of the time range counts as a whole, so a field can be in 有多个取值 (Several values) even though the range itself has only one value. Data that has entered the lake (cold tier) is not counted. When there are such records, hover over a group name to see 有 <n> 条记录没有计入 (n records not counted). When the field profile is not available, the panel lists all fields by name, without groups.
+
+- Click a field in the 有多个取值 (Several values) group to list its 10 most common values, with counts, under the conditions and time range of the most recent query.
+- Click a value to add the condition "field = value" and query. Click a selected value again to delete that condition. The ≠ next to a value adds "field != value".
+- When a field has too many values and counting them goes over the memory limit, the UI shows 取值太多，无法统计 (too many values to count).
+
+![Field panel: three groups, with the common values of http.route listed](images/ui-search-fields.png)
+
+### 4.5 Record detail
+
+Click a row of the result table. The detail docks to the right of the result table. You can still scroll the result table and click other rows; the detail then shows that row.
+
+- The top of the detail shows the position of the row in this page (such as `3 / 59`) and the full time. Press ↑ or ↓, or click the up and down arrows, to move to the previous or next record. The detail stops at the first and last rows of the page and does not move to another page. Press Esc or click × to close it.
+- The 字段 (Fields) tab lists all fields, with `message` first. Fields that have only one value in the selected time range come last, in a group of their own. The box at the top filters by field name or value. Each field has = 加入 (= add) and ≠ 排除 (≠ exclude); click one to add the matching condition and query.
+- The 原始 JSON (Raw JSON) tab shows the record exactly as it is in the search response.
+- 看前后记录 (Show surrounding records) shows at most 20 records before this record and at most 20 after it (each within 1 hour), so that you can see the context. By default it does not apply the current conditions. When you select 保留当前条件 (Keep current conditions), it shows only the records that match the conditions. While the context is shown, paging and sorting are not available; 返回检索结果 (Back to search results) returns to the original results. This works only in condition mode.
+
+![Record detail docked on the right: the Fields tab](images/ui-search-detail.png)
+
+### 4.6 SQL mode
+
+Click SQL to switch to SQL mode and write SQL directly. When you switch from condition mode, the UI writes the current conditions as the equivalent SQL. Switching does not query.
+
+![SQL mode: counts grouped by level](images/ui-search-sql.png)
+
+- Changing the SQL does not query. While the SQL has changes that have not run, a dot appears at the top right of 查询 (Query), and the results on the screen are labeled as the results of the previous query. Click 查询 (Query), or press Ctrl+Enter (⌘+Enter on macOS) in the SQL box, to query.
+- When the SQL has no changes that have not run, changing the time range queries again at once; when it has such changes, the UI waits until you click 查询 (Query). Changing the dataset does not query: the table after `FROM` is what the query reads.
+- The supported SQL is in section 4.3 of the [API reference](api.md). For unsupported SQL, the UI shows 查询写法有误 (invalid query) and the reason. For example, the `round` function is not supported.
+- The UI draws no histogram, and you cannot sort the results by a column header or add and remove columns. In the record detail, = 加入 (= add) and ≠ 排除 (≠ exclude) insert the matching condition text at the cursor in the SQL, and do not query.
+- When the SQL contains `match_all` or `str_match` and the time range is longer than 7 days, the UI queries as usual and shows 含全文检索的长范围查询会扫描范围内的全部文本字段，可能很慢 (a full-text query over a long range scans all text fields in the range and can be slow).
+- When you switch back to condition mode after changing the SQL, the UI asks you to choose 放弃修改并切回 (Discard changes and switch back) or 留在 SQL (Stay in SQL).
+
+### 4.7 Query history
+
+Each query is added to the query history, which the browser keeps, up to 20 entries. Click the clock icon to the right of 查询 (Query) to open the list. Select an entry to restore the Search screen to the settings of that query and query again. If the SQL has changes that have not run, the UI first asks you to choose 放弃修改并恢复 (Discard changes and restore) or 不恢复 (Do not restore). 清空查询历史 (Clear query history) deletes all entries.
 
 ## 5. Scheduled alerting
 
@@ -224,7 +272,7 @@ webhook_headers = { "Authorization" = "Bearer <receiver token>" }
 
 - There can be at most 100 rules. `alerts.rules` and `webhook_headers` can be set only in the configuration file, not with environment variables.
 - When a rule is wrong, the process exits with exit code 2, and stderr names the wrong rule. At startup, Amberlog checks only the SQL syntax. Whether the datasets and columns that the SQL refers to exist is known only at evaluation time.
-- Before you put a rule into use, try the same SQL and time range on the search screen or with `_search`. The evaluation sees the same result as such a query.
+- Before you put a rule into use, try the same SQL and time range on the Search screen or with `_search`. The evaluation sees the same result as such a query.
 
 ### 5.2 Two kinds of condition
 
@@ -299,7 +347,7 @@ Email, SMS, instant messaging and other channels are not built in. The receiver 
 
 ### 5.6 See the result of each evaluation
 
-Each evaluation (including skipped ones) writes one evaluation record, kept for `alerts.history_retention` (default 30 days). Query the system table `_alert_evaluations`, in SQL mode on the search screen or with `_search`:
+Each evaluation (including skipped ones) writes one evaluation record, kept for `alerts.history_retention` (default 30 days). Query the system table `_alert_evaluations`, in SQL mode on the Search screen or with `_search`:
 
 ```sql
 SELECT rule, scheduled_at, outcome, reason, delivery, attempts, last_http_status
@@ -330,7 +378,7 @@ Common values of `reason`:
 
 ### 5.7 Built-in rule `missed_collection`
 
-The built-in rule sends a notification when the verdict of a minute (section 4.2) changes to 缺失 (Missing). It does not run SQL. Its result comes from the background verdicts. The background calculates the verdicts at most every 60 seconds.
+The built-in rule sends a notification when the verdict of a window (section 3.2) changes to 缺失 (Missing). It does not run SQL. Its result comes from the background verdicts. The background calculates the verdicts at most every 60 seconds.
 
 ```toml
 [alerts.missed_collection]
@@ -342,7 +390,7 @@ webhook_headers = { "Authorization" = "Bearer <receiver token>" }
 
 - It is off by default. When you turn it on, you must set `webhook_url`. Otherwise the process exits with exit code 2.
 - Slots, evaluation records, request format and retries are the same as for ordinary rules. The `sql` of the request body is `builtin:missed_collection`. Each row of `rows` is one minute that changed to missing, with the columns `dataset`, `window_start`, `window_end`, `ts_sent`, `ts_durable` and `missing_sources`.
-- Each minute is notified only once. Minutes notified before a restart are not notified again after the restart. Minutes that change to missing during downtime or just after a restart are not notified either. You can still see these minutes on the reconciliation screen.
+- Each minute is notified only once. Minutes notified before a restart are not notified again after the restart. Minutes that change to missing during downtime or just after a restart are not notified either. You can still see these minutes on the Reconciliation screen.
 - From the end of the minute to the notification, the longest time is about: the grace period, plus the interval of the background verdicts (at most 60 seconds), plus the `interval` of the rule.
 
 In a test (grace period 1 minute, `interval` `1m`), the source `web-2` reported 12 records sent for the minute 02:57, but 10 records were actually written. The notification arrived at 03:00:

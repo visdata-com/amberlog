@@ -1,15 +1,17 @@
-.sql-highlight-wrap { position: relative; background: var(--panel); border-radius: var(--radius-sm); }
+.sql-highlight-wrap { position: relative; flex: 1; min-width: 0; }
 .sql-highlight-wrap .sql-highlight,
 #search .condbox .sql-highlight-wrap textarea {
   box-sizing: border-box;
-  font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-base);
+  line-height: 22px;
   letter-spacing: normal;
   tab-size: 4;
   white-space: pre-wrap;
   overflow-wrap: break-word;
   word-break: normal;
-  padding: 9px;
-  border: 1px solid transparent;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
   margin: 0;
   width: 100%;
 }
@@ -17,15 +19,25 @@
 #search .condbox .sql-highlight-wrap textarea {
   position: relative;
   display: block;
-  min-height: 160px;
+  /* 缺省一行高，随内容长高（field-sizing）；不支持该属性的浏览器停在三行高，仍可手动拉高 */
+  min-height: 5.2em;
+  max-height: 40vh;
   color: transparent;
   caret-color: var(--text);
   background: transparent;
-  border-color: var(--line-strong);
+  /* 可上下拖动调节高度（5.2em 至 40% 屏高；支持 field-sizing 的浏览器缺省随内容长高）。拖动的把手不用浏览器原生的斜纹：
+     原生把手画成透明（仍可拖），右下角另叠一个按令牌色画的把手（.sql-grip，不接指针事件） */
   resize: vertical;
 }
-.sql-keyword { color: var(--link); }
-.sql-string { color: var(--success); }
-.sql-number { color: var(--warning); }
+#search .condbox .sql-highlight-wrap textarea::-webkit-resizer { background: transparent; }
+.sql-grip { position: absolute; right: 2px; bottom: 2px; z-index: 1; display: block; width: 12px; height: 12px; color: var(--muted-faint); pointer-events: none; }
+.sql-highlight-wrap:hover .sql-grip { color: var(--muted); }
+/* 关键字不能点，不用靛青：正文色加重 */
+.sql-keyword { color: var(--text); font-weight: var(--font-weight-semibold); }
+.sql-string { color: var(--amber-ink); }
+.sql-number { color: var(--amber-ink); }
 .sql-comment { color: var(--muted); }
 .sql-ident { color: var(--text); }
+@supports (field-sizing: content) {
+  #search .condbox .sql-highlight-wrap textarea { min-height: calc(var(--control-height) - 2px); field-sizing: content; }
+}

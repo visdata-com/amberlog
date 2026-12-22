@@ -478,12 +478,14 @@ The last row is the group in which `level` is NULL (the `type drift` record), so
 
 ```text
 histogram(_timestamp, '<interval>')
+histogram(window_start, '<interval>')     -- only in a query on _reconciliation
 ```
 
 - Write the interval like a duration in the configuration: `<integer><ms|s|m|h|d>`, such as `'5m'`, `'1h'` and `'1d'`. `'60s'` and `'1m'` count as the same call.
 - The value is the start of the time bucket that contains the row, in UTC microseconds, Int64.
 - Amberlog divides time into buckets in the local time of the `query.timezone` of the request. For example, under `Asia/Shanghai`, `'1d'` divides at midnight Beijing time. The time zone data is compiled into the program. Amberlog does not read time zone files from the runtime environment.
 - `histogram` can appear only in `SELECT`, `GROUP BY` and `ORDER BY`, and only as an item by itself. It produces rows only for buckets that have records. It does not fill in empty buckets.
+- The first argument is `_timestamp`. In a query on the system table `_reconciliation` ([section 6.2](#62-_reconciliation-reconciliation)), it can also be `window_start`, which is also in UTC microseconds and is divided into buckets in the same way. Any other column, and `window_start` on any other table, returns HTTP 400 with `reason` `sql_unsupported`. `histogram(_timestamp, …)` on a system table returns `unknown_column`, because system tables have no `_timestamp` column.
 
 ```sh
 curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKEN" -d '{"query": {
@@ -497,6 +499,15 @@ curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKE
 
 `1792483200000000` is 2026-10-20T08:00:00Z, which is 16:00 Beijing time.
 
+The windows of `_reconciliation` per day and verdict, by Beijing time (the Reconciliation screen of the search UI builds its daily table this way):
+
+```sql
+SELECT histogram(window_start, '1d') AS day, verdict, count(*) AS n, sum(ts_sent) AS expected, sum(ts_durable) AS actual
+FROM _reconciliation WHERE dataset = 'default/app' GROUP BY day, verdict ORDER BY day
+```
+
+Send it with `"timezone": "Asia/Shanghai"` in the request body.
+
 ### 4.7 Search errors
 
 When a `_search` request has more than one problem, Amberlog reports only the first one, roughly in this order:
@@ -504,7 +515,7 @@ When a `_search` request has more than one problem, Amberlog reports only the fi
 1. `invalid_request` (400): a field is missing or has the wrong type, `size` or `from` is out of range, or the time zone name is not recognized.
 2. `invalid_time_range` (400): `end_time` is not greater than `start_time`, or a value is negative.
 3. `invalid_sql` (400): the SQL cannot be parsed, or it contains nothing except whitespace, comments and `;`.
-4. `sql_unsupported` (400): the SQL uses a form outside the subset.
+4. `sql_unsupported` (400): the SQL uses a form outside the subset, or a query on `_field_profile` does not name a dataset ([section 6.4](#64-_field_profile-field-profile)).
 5. `stream_not_found` (400): the dataset in `FROM` does not exist, or its name breaks the rules.
 6. The dataset is disabled: `unsupported_format_version` (503) or `internal` (500).
 7. `too_many_queries` (429): the number of queries running at the same time has reached `query.max_concurrency`. Amberlog rejects the request immediately and does not queue it. You can retry later.
@@ -559,10 +570,11 @@ Query system tables with `_search`, in the same way as datasets: write the syste
 | `_ledger` | One dataset (the data asset ledger) | Does not change which rows appear. Only sets the range over which the source and reconciliation summary columns are counted | `dataset` ascending |
 | `_reconciliation` | One one-minute window of one dataset (reconciliation) | Only windows whose `window_start` is in the range | `window_start` descending, then `dataset` ascending |
 | `_alert_evaluations` | One alert evaluation | Only evaluations whose `scheduled_at` is in the range | `scheduled_at` descending, then `rule` ascending |
+| `_field_profile` | One field of one dataset (field profile) | Sets which data the values and the record counts are computed from | `dataset` ascending, then `field` ascending |
 
 - When you query a system table, all `scan_*` values are 0.
 - Amberlog generates the data of the system tables from counter objects and evaluation records, and writes it with a delay. After ingestion or an evaluation, the data appears in the system tables within about one minute.
-- When the `WHERE` clause of a `_reconciliation` or `_ledger` query has `dataset = '<dataset>'` (joined with `AND`), Amberlog reads only the data of those datasets, and the query is faster. The same applies to `rule = '<rule name>'` for `_alert_evaluations`.
+- When the `WHERE` clause of a `_reconciliation` or `_ledger` query has `dataset = '<dataset>'` (joined with `AND`), Amberlog reads only the data of those datasets, and the query is faster. The same applies to `rule = '<rule name>'` for `_alert_evaluations`. A `_field_profile` query must have `dataset = '<dataset>'` in this form.
 
 ### 6.1 `_ledger`: data asset ledger
 
@@ -617,6 +629,7 @@ Each row is a one-minute window of one dataset.
 | `ts_sent_sources` | Utf8 | The assessed sources, that is, the sources that reported with `basis` `timestamp` for this minute |
 | `ts_durable` | Int64 | The sum of the confirmed counts of the assessed sources, counted by the minute that contains `_timestamp` (only ingestion requests that had `X-Amberlog-Source`) |
 | `verdict` | Utf8 | The verdict. See the table below |
+| `silent_source_names` | Utf8 | When the verdict is `silent`, the names of the sources that stopped reporting in this window, in code point order, joined with `,`. NULL for other verdicts |
 
 The values of `verdict` (the grace period is the configuration key `reconciliation.grace`, default 5 minutes):
 
@@ -698,6 +711,62 @@ curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKE
 ```
 
 The rule is evaluated once a minute. The number of rows returned depends on how many minutes the instance has been running.
+
+### 6.4 `_field_profile`: field profile
+
+For each field of a dataset, `_field_profile` tells whether the field has values in the time range of the query, and whether it has only one value. The search UI uses it to divide the field panel into groups (section 4.4 of the [Search UI and alerting guide](ui-and-alerting.md)).
+
+Amberlog computes the rows from the column statistics that the manifest keeps for each hot-tier data file (the null count, the minimum and the maximum of each column), plus the records in memory that are not yet written to files. **It does not read the content of any data file.**
+
+| Column | Type | Description |
+|---|---|---|
+| `dataset` | Utf8 | `<org>/<stream>` |
+| `field` | Utf8 | Field name |
+| `type` | Utf8 | `Int64`, `Float64`, `Boolean` or `Utf8`, as in `_fields` ([section 5](#5-field-list-_fields)) |
+| `record_count` | Int64 | The records counted: all records of each hot-tier data file in the range that has column statistics (the whole file, also when only part of it is in the range), plus the records in memory whose `_timestamp` is in the range. The same in all rows of a dataset |
+| `value_count` | Int64 | How many of the counted records have a non-NULL value in this field |
+| `cardinality` | Utf8 | `none`: no counted record has a value. `one`: all counted values are the same. `many`: there are at least two different values. `unknown`: Amberlog cannot tell, because the file statistics do not have the minimum or the maximum (a text value longer than 256 bytes) |
+| `single_value` | Utf8 | When `cardinality` is `one`: that value as JSON text (a string with double quotes, such as `"web"`; a number such as `3`; `true` or `false`). Otherwise NULL |
+| `uncovered_record_count` | Int64 | The records in the range that are not counted: records in cold-tier data files, and in hot-tier data files without column statistics (written by early versions). The same in all rows of a dataset |
+
+**Rows:**
+
+- One row for each field of the dataset except `_timestamp`. The fields and types are the same as `_fields` gives.
+- The query must name the dataset: the `WHERE` clause must have `dataset = '<dataset>'`, joined with the rest by `AND`. Without it, Amberlog returns HTTP 400 with `reason` `sql_unsupported`, because the query would have to read the manifests of all datasets.
+- A named dataset that does not exist or is disabled has no rows. This is not an error.
+- Any request with the token can query any dataset, as with the other system tables (section 1.3).
+- When the manifest or the cold-tier metadata cannot be read because object storage is not accessible, the query returns HTTP 503 with `reason` `unavailable`. Amberlog does not return a result computed from part of the data.
+
+**How to read the values:**
+
+- A file that crosses the edge of the time range counts as a whole. So a field can be reported as `many` although the range itself has only one value. The opposite does not happen: when the counted records have two different values, the field is never reported as `one` or `none`.
+- Cold-tier data is not counted yet. `uncovered_record_count` tells how many records in the range are not counted.
+
+Example: write three records to a new dataset `web` (without `_timestamp`, so the arrival time is used), then query the last hour at once.
+
+```sh
+curl -sS -X POST "$AMBERLOG/api/default/web/_json" -H "Authorization: Bearer $TOKEN" -d '[
+  {"level": "info", "route": "/login", "region": "eu", "user": {"id": 42}},
+  {"level": "error", "route": "/login", "region": "eu"},
+  {"level": "warn", "route": "/pay", "region": "eu"}]'
+NOW=$(($(date +%s) * 1000000))
+curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKEN" -d '{"query": {
+  "sql": "SELECT field, value_count, cardinality, single_value FROM _field_profile WHERE dataset = '"'default/web'"'",
+  "start_time": '"$((NOW - 3600000000))"', "end_time": '"$((NOW + 1))"'}}'
+```
+
+```json
+{"took":47,"hits":[
+  {"field":"level","value_count":3,"cardinality":"many"},
+  {"field":"region","value_count":3,"cardinality":"one","single_value":"\"eu\""},
+  {"field":"route","value_count":3,"cardinality":"many"},
+  {"field":"user.id","value_count":1,"cardinality":"one","single_value":"42"}],
+ "total":4,"from":0,"size":100,"scan_records":0,"scan_files":0,"scan_bytes":0}
+```
+
+All three records are in memory or in a hot-tier data file that was just written, so all are counted. All three have `region` = `"eu"`, so it is `one`. Only one record has `user.id`.
+
+**Coverage**: data moves to the lake (the cold tier) `lifecycle.lake_watermark` (default 72 hours) after its time bucket ends. So the part of the query range older than about the last 3 days is not counted; it goes into `uncovered_record_count`. The 2026-10-20 records of [section 4.2](#42-successful-response) moved to the lake long ago; with them, `record_count` is 0 in every row.
 
 ## 7. Error structure
 
@@ -877,7 +946,7 @@ curl -sS "$AMBERLOG/iceberg/v1/amberlog/namespaces/default/tables/app" -H "Autho
 
 ## 10. Search UI `/ui`
 
-Open `<Amberlog address>/ui` in a browser to search and to view the ledger and reconciliation. The page does not require a token. After you enter the token in the page, the page calls the `_search` and `_fields` endpoints above for you. The page does not send requests to external addresses.
+Open `<Amberlog address>/ui` in a browser to search and to view the ledger and reconciliation. The page does not require a token. After you enter the token in the page, the page calls the `_search` and `_fields` endpoints above for you. The field panel of the Search screen uses `_field_profile` (section 6.4), and the Reconciliation screen uses `histogram(window_start, …)` on `_reconciliation` (section 4.6). The page does not send requests to external addresses.
 
 ```sh
 curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' "$AMBERLOG/ui"

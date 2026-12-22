@@ -16,13 +16,13 @@ use arrow::datatypes::SchemaRef;
 use super::*;
 
 /// 1970-01-01T00 这个小时桶。
-const B0: &str = "1970010100";
+pub(super) const B0: &str = "1970010100";
 /// 冷层 `lake` 提交 7 所记的 H。
-const LAKE_H: u64 = 5;
+pub(super) const LAKE_H: u64 = 5;
 
 /// 次序可控的冷层读取：`version` 恒为预设值；`table_at` 依次取出预设的内容，剩最后一份时一直给它；`read_file` 按路径。
 #[derive(Default)]
-struct SeqCold {
+pub(super) struct SeqCold {
     version: Mutex<Option<Result<Option<u64>, ColdReadError>>>,
     tables: Mutex<VecDeque<Result<Arc<ColdTable>, ColdReadError>>>,
     files: Mutex<HashMap<String, Result<Vec<RecordBatch>, ColdReadError>>>,
@@ -35,7 +35,7 @@ struct SeqCold {
 }
 
 impl SeqCold {
-    fn with_table(table: ColdTable) -> Arc<SeqCold> {
+    pub(super) fn with_table(table: ColdTable) -> Arc<SeqCold> {
         let c = SeqCold::default();
         *c.version.lock().unwrap() = Some(Ok(Some(table.metadata_version)));
         c.tables.lock().unwrap().push_back(Ok(Arc::new(table)));
@@ -59,7 +59,7 @@ impl SeqCold {
         self.calls.lock().unwrap().clone()
     }
 
-    fn files_read(&self) -> Vec<String> {
+    pub(super) fn files_read(&self) -> Vec<String> {
         self.calls()
             .into_iter()
             .filter_map(|c| c.strip_prefix("file ").map(str::to_owned))
@@ -201,7 +201,13 @@ impl ChainReader for FirstCurrent {
     }
 }
 
-fn cold_file(path: &str, added_by: i64, min: i64, max: i64, records: u64) -> ColdDataFile {
+pub(super) fn cold_file(
+    path: &str,
+    added_by: i64,
+    min: i64,
+    max: i64,
+    records: u64,
+) -> ColdDataFile {
     ColdDataFile {
         path: path.into(),
         added_snapshot_id: added_by,
@@ -213,7 +219,7 @@ fn cold_file(path: &str, added_by: i64, min: i64, max: i64, records: u64) -> Col
     }
 }
 
-fn lake(id: i64, bucket: &str, h: u64) -> ColdSnapshot {
+pub(super) fn lake(id: i64, bucket: &str, h: u64) -> ColdSnapshot {
     ColdSnapshot {
         snapshot_id: id,
         parent_snapshot_id: None,
@@ -226,7 +232,7 @@ fn lake(id: i64, bucket: &str, h: u64) -> ColdSnapshot {
     }
 }
 
-fn table(snapshots: Vec<ColdSnapshot>, files: Vec<ColdDataFile>) -> ColdTable {
+pub(super) fn table(snapshots: Vec<ColdSnapshot>, files: Vec<ColdDataFile>) -> ColdTable {
     ColdTable {
         location: "file:///x/amberlog/_iceberg/default/app".into(),
         metadata_version: 3,
@@ -267,7 +273,7 @@ impl Fx {
         vec![batch(&self.columns["app"], &rows)]
     }
 
-    fn use_cold(&mut self, cold: Arc<SeqCold>) {
+    pub(super) fn use_cold(&mut self, cold: Arc<SeqCold>) {
         self.engine.cold = cold;
     }
 }

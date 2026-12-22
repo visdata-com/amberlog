@@ -2,6 +2,7 @@
 
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { CheckIcon } from "../components/ui/icons.tsx";
 
 export interface SelectOption {
   value: string;
@@ -194,7 +195,7 @@ export function Select({ id, value, options, onChange, "aria-label": ariaLabel, 
               }}
             >
               <span>{option.label}</span>
-              {option.value === value && <span class="custom-select__check" aria-hidden="true">✓</span>}
+              {option.value === value && <span class="custom-select__check" aria-hidden="true"><CheckIcon /></span>}
             </div>
           ))}
         </div>

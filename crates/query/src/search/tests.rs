@@ -1611,3 +1611,4 @@ async fn only_columns_the_query_uses_are_read() {
 }
 
 mod cold;
+mod field_profile;

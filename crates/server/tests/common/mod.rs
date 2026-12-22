@@ -392,6 +392,17 @@ impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        // 测试失败时附上服务端的告警与错误日志（5xx 的出错原因只在日志里）
+        if std::thread::panicking() {
+            for l in self.stderr_lines() {
+                if ["error", "warn"]
+                    .iter()
+                    .any(|v| l.contains(&format!("\"level\":\"{v}\"")))
+                {
+                    eprintln!("[amberlog {}] {l}", self.child.id());
+                }
+            }
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-// 查询历史存在浏览器本地存储的一个键里（REQ-AMB-UI-SEARCH-V2-LOCAL-STORAGE）；存储不可用时照常工作，只是不记。
+// 查询历史存在浏览器本地存储的一个键里（REQ-AMB-UI-SEARCH-V15-LOCAL-STORAGE）；存储不可用时照常工作，只是不记。
 
 import { createStore } from "../../../lib/store.ts";
 import { type HistoryItem, decode, encode, record } from "./history.ts";
@@ -36,4 +36,10 @@ export function addHistory(item: HistoryItem): void {
 export function clearHistory(): void {
   save([]);
   history.set({ items: [] });
+}
+
+/** 撤销清空：查询历史恢复为 `items`（先后照旧），并写回本地存储（REQ-AMB-UI-SEARCH-V15-UNDO）。 */
+export function restoreHistory(items: readonly HistoryItem[]): void {
+  save(items);
+  history.set({ items: [...items] });
 }

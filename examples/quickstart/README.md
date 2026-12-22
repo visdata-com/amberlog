@@ -155,7 +155,7 @@ curl -sS -X POST http://127.0.0.1:8800/api/default/_search \
        \"start_time\": $((now - 3600000000)), \"end_time\": $((now + 60000000))}}"
 ```
 
-You can also open `http://127.0.0.1:8800/ui` in a browser, enter the token `quickstart-token` on the page and search there.
+You can also open `http://127.0.0.1:8800/ui/search?ds=app` in a browser, enter the token `quickstart-token` on the page and search there.
 
 ### 6.3 Read the cold-tier table with DuckDB
 

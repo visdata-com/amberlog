@@ -1,4 +1,4 @@
-// 外壳一侧的界面登录（REQ-AMB-UI-CONSOLE-V3 J 组）：页面加载后取一次登录配置、「登录」入口、
+// 外壳一侧的界面登录（REQ-AMB-UI-CONSOLE-V17 J 组）：页面加载后取一次登录配置、「登录」入口、
 // 口令由登录换得时数据请求得 401 整页跳转重新登录，登录回来后的第一个数据请求仍得 401 就停止（LOGIN-REAUTH）。
 
 import { createStore } from "../lib/store.ts";

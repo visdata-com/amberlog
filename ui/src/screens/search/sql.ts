@@ -1,4 +1,4 @@
-// 检索屏的条件与 SQL：胶囊切分（REQ-AMB-UI-SEARCH-V4-FIELD-COND、TEXT-COND）、
+// 检索屏的条件与 SQL：胶囊切分（REQ-AMB-UI-SEARCH-V15-FIELD-COND、TEXT-COND）、
 // 字面量（LITERAL）、条件写成 SQL（SQL-GEN、HIST-REQUEST、TOTAL、VALUES-REQUEST）与系统表时刻列（TIME-COLUMNS）。
 
 export type FieldOp = "=" | "!=" | "<" | "<=" | ">" | ">=" | "LIKE" | "IS NULL" | "IS NOT NULL";
@@ -71,7 +71,7 @@ const NUMERIC = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
 export type Utf8Fields = (field: string) => boolean;
 const NO_TABLE: Utf8Fields = () => false;
 
-/** `utf8` 为真时（字段表中该字段为 `Utf8`），未加双引号的取值也写成字符串字面量（REQ-AMB-UI-SEARCH-V2-LITERAL）。 */
+/** `utf8` 为真时（字段表中该字段为 `Utf8`），未加双引号的取值也写成字符串字面量（REQ-AMB-UI-SEARCH-V15-LITERAL）。 */
 export function literal(op: FieldOp, value: string, utf8 = false): string {
   if (op === "LIKE") return sqlString(value);
   if (value.length >= 2 && value.startsWith("\"") && value.endsWith("\"")) return sqlString(value.slice(1, -1));
@@ -111,7 +111,7 @@ export function countSql(stream: string, where: string): string {
   return "SELECT count(*) AS n FROM " + quoteIdent(stream) + where;
 }
 
-/** 取值请求（REQ-AMB-UI-SEARCH-V2-VALUES-REQUEST）：`where` 为最近一次检索请求的 ` WHERE ` 部分（不含 ` ORDER BY`）。 */
+/** 取值请求（REQ-AMB-UI-SEARCH-V15-VALUES-REQUEST）：`where` 为最近一次检索请求的 ` WHERE ` 部分（不含 ` ORDER BY`）。 */
 export function valuesSql(stream: string, where: string, field: string): string {
   const f = quoteIdent(field);
   const notNull = (where === "" ? " WHERE " : where + " AND ") + f + " IS NOT NULL";
@@ -122,7 +122,7 @@ export function valuesSql(stream: string, where: string, field: string): string 
 export const valueText = (v: { json: string; isString: boolean; text: string }): string =>
   v.isString ? "\"" + v.text + "\"" : v.json;
 
-/** 从单条详情加入：字符串值以 `"` 括起，其余取原始 JSON 文本（REQ-AMB-UI-SEARCH-DETAIL-ADD）。 */
+/** 从单条详情加入：字符串值以 `"` 括起，其余取原始 JSON 文本（REQ-AMB-UI-SEARCH-V15-DETAIL-ADD）。 */
 export function detailCondition(field: string, negate: boolean, value: { json: string; isString: boolean; text: string }): Condition {
   return { kind: "field", field, op: negate ? "!=" : "=", value: valueText(value) };
 }
@@ -138,10 +138,10 @@ export function insertAtCursor(sql: string, cursor: number | null, snippet: stri
   return { sql: before + piece + sql.slice(at), cursor: at + piece.length };
 }
 
-/** SQL 文本含不区分大小写的 `match_all` 或 `str_match`（REQ-AMB-UI-SEARCH-SQL-FULLTEXT-NOTE）。 */
+/** SQL 文本含不区分大小写的 `match_all` 或 `str_match`（REQ-AMB-UI-SEARCH-V15-SQL-FULLTEXT-NOTE）。 */
 export const mentionsFulltext = (sql: string): boolean => /match_all|str_match/i.test(sql);
 
-/** 系统表的时刻列（REQ-AMB-UI-SEARCH-TIME-COLUMNS）。 */
+/** 系统表的时刻列（REQ-AMB-UI-SEARCH-V15-TIME-COLUMNS）。 */
 const SYSTEM_TIME_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   _ledger: ["time_min", "time_max", "expires_at"],
   _reconciliation: ["window_start", "window_end"],

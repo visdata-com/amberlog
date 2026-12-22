@@ -1,4 +1,7 @@
-//! 时间分桶函数 `histogram()`（REQ-AMB-QRY-HISTOGRAM-V2）：间隔的写法与换算、查询时区的查找、桶起点的计算。
+//! 时间分桶函数 `histogram()`（REQ-AMB-QRY-HISTOGRAM-V3）：时间列、间隔的写法与换算、查询时区的查找、桶起点的计算。
+//!
+//! 时间列是 `_timestamp`，或 `FROM` 所引用的表是 `_reconciliation` 时的 `window_start`（[`time_column`]）；两者都是 UTC
+//! 微秒，取值的算法相同。
 //!
 //! 调用的形态与位置在 [`crate::sql`] 核对，间隔写法与范围在 [`crate::bind`] 核对（报告顺序在 `unknown_column` 之后的
 //! `invalid_sql` 一位）。查询时区（REQ-AMB-QRY-SEARCH-ENDPOINT-V9 的 `query.timezone`）在解析请求体时查好，随绑定交给
@@ -7,6 +10,7 @@
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, LazyLock};
 
+use amberlog_common::schema::TIMESTAMP_COLUMN;
 use arrow::array::{ArrayRef, AsArray, Int64Array};
 use arrow::datatypes::{DataType, Int64Type};
 use datafusion::common::{Result, ScalarValue, exec_err};
@@ -17,6 +21,8 @@ use datafusion::prelude::{ident, lit};
 use jiff::civil::DateTime;
 use jiff::tz::{AmbiguousOffset, Offset, TimeZone, TimeZoneDatabase};
 use jiff::{SignedDuration, Timestamp};
+
+use crate::system::SystemTable;
 
 /// 间隔 `<整数><ms|s|m|h|d>` 换算所得的微秒数 I；写法不合、为 0 或超出 2^63−1 为 `None`。
 ///
@@ -104,12 +110,25 @@ fn clamped(t: i64) -> Timestamp {
     Timestamp::from_microsecond(t).expect("已收进范围")
 }
 
-/// `_timestamp` 按间隔 `interval`（微秒）与查询时区 `zone` 取桶起点的表达式。
-pub fn expr(interval: i64, zone: &TimeZone) -> Expr {
-    let args = vec![
-        ident(amberlog_common::schema::TIMESTAMP_COLUMN),
-        lit(interval),
-    ];
+/// 对账表上可作 histogram 调用时间列的列。
+const WINDOW_START: &str = "window_start";
+
+/// histogram 调用的第一个参数 `column` 在 `FROM` 所引用的表 `table` 上所指的时间列（REQ-AMB-QRY-HISTOGRAM-V3「签名」）：
+/// `_timestamp`，或 `table` 是 `_reconciliation` 时的 `window_start`；别的列、别的表上的 `window_start` 为 `None`。
+/// `_timestamp` 在哪张表上都收下，表没有该列时由绑定按 `unknown_column` 报告。
+pub fn time_column(table: &str, column: &str) -> Option<&'static str> {
+    match column {
+        TIMESTAMP_COLUMN => Some(TIMESTAMP_COLUMN),
+        WINDOW_START if SystemTable::from_name(table) == Some(SystemTable::Reconciliation) => {
+            Some(WINDOW_START)
+        }
+        _ => None,
+    }
+}
+
+/// 时间列 `column` 按间隔 `interval`（微秒）与查询时区 `zone` 取桶起点的表达式。
+pub fn expr(column: &str, interval: i64, zone: &TimeZone) -> Expr {
+    let args = vec![ident(column), lit(interval)];
     if *zone == TimeZone::UTC {
         UDF.call(args)
     } else {
@@ -120,7 +139,7 @@ pub fn expr(interval: i64, zone: &TimeZone) -> Expr {
 static UDF: LazyLock<ScalarUDF> =
     LazyLock::new(|| ScalarUDF::new_from_impl(Histogram::new(TimeZone::UTC)));
 
-/// 桶起点的标量函数：参数为 Int64 的 `_timestamp` 与 Int64 的间隔（常量），结果为 Int64；查询时区随函数本身。
+/// 桶起点的标量函数：参数为 Int64 的时间列与 Int64 的间隔（常量），结果为 Int64；查询时区随函数本身。
 #[derive(Debug, PartialEq, Eq)]
 struct Histogram {
     signature: Signature,

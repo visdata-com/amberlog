@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Num } from "../../lib/json.ts";
-import { bytes, grouped } from "./format.ts";
+import { bytes, grouped, periodText } from "./format.ts";
 
 const n = (t: string): Num => new Num(t);
 
@@ -32,4 +32,14 @@ test("字节数按 1024 进位、保留一位小数", () => {
   assert.equal(bytes(n("1048575")), "1.0 MiB");
   assert.equal(bytes(n("1099511627776")), "1.0 TiB");
   assert.equal(bytes(n("2251799813685248")), "2048.0 TiB");
+});
+
+test("保留期写中文单位，不合写法的为 null（LEDGER-LABELS）", () => {
+  assert.equal(periodText("90d"), "90 天");
+  assert.equal(periodText("12h"), "12 小时");
+  assert.equal(periodText("30m"), "30 分钟");
+  assert.equal(periodText("45s"), "45 秒");
+  assert.equal(periodText("500ms"), "500 毫秒");
+  assert.equal(periodText("1w"), null);
+  assert.equal(periodText("90 d"), null);
 });

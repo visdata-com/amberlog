@@ -1,18 +1,19 @@
-// 分布图（REQ-AMB-UI-SEARCH-V4-HIST-DRAW、HIST-TOOLTIP、HIST-ZOOM）：每个分桶一根柱，同色（全部为零时照画零高的柱）；
-// 点一根柱或拖选几根缩放。柱的提示写分桶起点的完整时刻与 `n` 的原始文本；坐标轴刻度与范围文字是时刻摘要
-// （REQ-AMB-UI-CONSOLE-V4-TIME-SUMMARY），范围文字悬停可见完整时刻。
+// 分布图（REQ-AMB-UI-SEARCH-V15-HIST-DRAW、HIST-TOOLTIP、HIST-ZOOM）：每个分桶一根柱，同色（全部为零时照画零高的柱；结果为空时
+// 检索屏不画，EMPTY）；点一根柱或拖选几根缩放。柱的提示写分桶起点（略去全为 0 的小数秒）与 `n` 的原始文本；坐标轴刻度是时刻摘要
+// （REQ-AMB-UI-CONSOLE-V17-TIME-SUMMARY）。图上不加标题与操作说明：上方是总条数，下方是时间轴，柱区的十字光标与
+// 悬停高亮表示可点、可拖；「每柱 <间隔>」由检索屏显示在分布图一行的右端。
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { useStore } from "../../lib/store.ts";
 import { formatLocal } from "../../lib/time.ts";
 import { settings } from "../../shell/settings.ts";
 import { type Bar, heights } from "./chart.ts";
+import { dropZeroFraction } from "./explain.ts";
 import { zoomRange } from "./histogram.ts";
-import { histogramTick, histogramTime, histogramZone } from "./histogramLabels.ts";
+import { histogramTick, histogramZone } from "./histogramLabels.ts";
 import { zoneOf } from "./zone.ts";
 
 export interface HistogramProps {
-  name: string;
   bars: readonly Bar[];
   interval: bigint;
   range: readonly [bigint, bigint];
@@ -20,7 +21,7 @@ export interface HistogramProps {
   onZoom: (a: number, b: number) => void;
 }
 
-export function Histogram({ name, bars, interval, range, onZoom }: HistogramProps) {
+export function Histogram({ bars, interval, range, onZoom }: HistogramProps) {
   const { timezone } = useStore(settings);
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
   const [hover, setHover] = useState<{ bar: Bar; index: number; x: number; y: number } | null>(null);
@@ -30,17 +31,21 @@ export function Histogram({ name, bars, interval, range, onZoom }: HistogramProp
   const columns = useRef<(HTMLDivElement | null)[]>([]);
   const labels = useMemo(() => bars.map((b) => {
     const [, end] = zoomRange(b.start, b.start, interval, zoneOf(timezone), range);
-    return { end, text: formatLocal(b.start, timezone) + "  " + b.n + " 条" };
+    return { end, text: dropZeroFraction(formatLocal(b.start, timezone)) + "  " + b.n + " 条" };
   }), [bars, interval, range, timezone]);
   const active = hover !== null && bars[hover.index] === hover.bar ? hover : null;
   const span = active === null ? null : labels[active.index]!;
   const tickIndices = [...new Set([0, Math.round(bars.length / 4), Math.round(bars.length / 2), Math.round(bars.length * 3 / 4), bars.length])];
+  // 提示放在柱区下方（时间轴之下），不盖住上面的总条数一行；下方放不下时才放到柱区上方
   useLayoutEffect(() => {
     if (hover === null || tooltip.current === null) return;
     const box = tooltip.current.getBoundingClientRect();
-    const left = Math.max(12, Math.min(hover.x + 14, window.innerWidth - box.width - 12));
-    const above = hover.y - box.height - 14;
-    const top = above >= 12 ? above : Math.max(12, Math.min(hover.y + 18, window.innerHeight - box.height - 12));
+    const area = columns.current[hover.index]?.getBoundingClientRect();
+    const bottom = area?.bottom ?? hover.y;
+    const top0 = area?.top ?? hover.y;
+    const left = Math.max(12, Math.min(hover.x - box.width / 2, window.innerWidth - box.width - 12));
+    const below = bottom + 28;
+    const top = below + box.height <= window.innerHeight - 12 ? below : Math.max(12, top0 - box.height - 8);
     setPosition({ left, top });
   }, [hover, timezone]);
   useEffect(() => {
@@ -69,12 +74,6 @@ export function Histogram({ name, bars, interval, range, onZoom }: HistogramProp
   };
   return (
     <div class="hist">
-      <div class="hist-header">
-        <span class="hist-title">日志时间分布</span>
-        <span class="hist-range" title={formatLocal(range[0], timezone) + " → " + formatLocal(range[1], timezone)}>
-          {histogramTime(range[0], timezone) + " → " + histogramTime(range[1], timezone) + " · " + timezone}
-        </span>
-      </div>
       <div class="hbars" onPointerLeave={() => { setDrag(null); setHover(null); }} onPointerCancel={() => { setDrag(null); setHover(null); }}>
         {bars.map((b, i) => {
           return (
@@ -140,10 +139,6 @@ export function Histogram({ name, bars, interval, range, onZoom }: HistogramProp
           >{histogramTick(at, range, timezone)}</span>;
         })}
       </div>
-      <div class="hist-footer">
-        <span>悬停查看详情 · 点击或拖选缩小时间范围</span>
-        <span class="per-bar" id="s-per-bar">{"每柱 " + name}</span>
-      </div>
       {active !== null && span !== null && (
         <div
           ref={tooltip}
@@ -152,11 +147,13 @@ export function Histogram({ name, bars, interval, range, onZoom }: HistogramProp
           role="tooltip"
           style={{ left: position.left + "px", top: position.top + "px" }}
         >
+          {/* 条数在上，下面一行「起点 → 终点」与时区；不另加「开始」「结束」「条数」标签 */}
+          <div class="hist-tooltip__count"><strong>{active.bar.n} 条</strong></div>
           <div class="hist-tooltip__range">
-            <span>开始</span><span class="hist-tooltip__start">{formatLocal(active.bar.start, timezone)}</span>
-            <span>结束</span><span>{formatLocal(span.end, timezone)}</span>
+            <span class="hist-tooltip__start">{dropZeroFraction(formatLocal(active.bar.start, timezone))}</span>
+            <span aria-hidden="true">→</span>
+            <span>{dropZeroFraction(formatLocal(span.end, timezone))}</span>
           </div>
-          <div class="hist-tooltip__count"><span>日志条数</span><strong>{active.bar.n} 条</strong></div>
           <div class="hist-tooltip__zone">{histogramZone(active.bar.start, span.end, timezone)}</div>
         </div>
       )}

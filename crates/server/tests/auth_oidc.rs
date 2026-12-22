@@ -606,6 +606,13 @@ fn start_login(fx: &Fixture, idp: &Idp) -> (Server, Resp) {
         std::thread::sleep(Duration::from_millis(200));
     };
     assert_eq!(r.status, 200, "{}", r.text());
+    // 服务端先采用说明文档（登录配置随即可用），然后才取公钥集：等这次取公钥集的请求到达台架，
+    // 否则它可能落在调用方此后开始计数的区间里（负载高时常见）。
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while idp.requests_to("/jwks").is_empty() {
+        assert!(Instant::now() < deadline, "20s 内服务端没有取公钥集");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     (server, r)
 }
 

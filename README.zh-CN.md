@@ -77,7 +77,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 {"took":12,"hits":[{"level":"info","message":"hello"}],"total":1,"from":0,"size":100,"scan_records":1,"scan_files":0,"scan_bytes":0}
 ```
 
-`start_time` 与 `end_time` 是 UTC 微秒，左闭右开。浏览器打开 `http://127.0.0.1:8800/ui`，填入令牌，也可以检索。
+`start_time` 与 `end_time` 是 UTC 微秒，左闭右开。也可以在浏览器里打开 `http://127.0.0.1:8800/ui/search?ds=app`，填入令牌后检索。打开 `http://127.0.0.1:8800/ui` 看到的是台账屏，列出全部数据集的概况。
 
 正式部署（对象存储、TLS、systemd、容器）见 [安装与部署指南](docs/install.zh-CN.md)。
 
@@ -88,7 +88,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 | [安装与部署指南](docs/install.zh-CN.md) | 二进制与容器安装、对象存储、外部引擎的只读凭据、TLS、容量规划 |
 | [配置项参考](docs/configuration.zh-CN.md) | 全部配置项、环境变量、启动检查与退出码 |
 | [API 参考](docs/api.zh-CN.md) | 写入、检索、系统表、错误、运维端点、Iceberg 只读目录 |
-| [检索界面与告警](docs/ui-and-alerting.zh-CN.md) | 检索、台账、对账三屏，定时告警 |
+| [检索界面与告警](docs/ui-and-alerting.zh-CN.md) | 台账、对账、检索三屏，定时告警 |
 | [运维指南](docs/operations.zh-CN.md) | 健康检查、指标与告警、停机与升级、审计证据、优雅退役 |
 | [外部引擎直读指南](docs/external-engines.zh-CN.md) | 用 DuckDB、Spark、Trino、Apache Flink、Apache Doris、ClickHouse、StarRocks 读冷层表 |
 | [已知限制与路线图](docs/known-limitations.zh-CN.md) | 这个版本还做不到的事，以及以后的方向 |

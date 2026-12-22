@@ -1,4 +1,4 @@
-// 全文条件：结果表与详情里的标出（REQ-AMB-UI-SEARCH-HIGHLIGHT）与时间范围的限制
+// 全文条件：结果表与详情里的标出（REQ-AMB-UI-SEARCH-V15-HIGHLIGHT）与时间范围的限制
 // （FULLTEXT-NARROW、FULLTEXT-LIMIT、SQL-FULLTEXT-NOTE）。
 
 import type { Condition } from "./sql.ts";

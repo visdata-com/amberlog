@@ -12,10 +12,11 @@
 //! 查询按三步取用（ADR-0021 第 3 条）：
 //! 1. [`MemtableView::candidates`] 取该 stream 各代的不可变候选视图；
 //! 2. 经 [`crate::chain::ChainReader::current`] 得快照号 Q；
-//! 3. [`Candidates::participating`] 只留「未绑定，或绑定号大于 Q」的代——与快照 Q 引用的文件互补、不重不漏。
+//! 3. [`Candidates::participating`] 只留所属的代「未绑定，或绑定号大于 Q」的记录——与快照 Q 引用的文件互补、不重不漏。
 
-use std::sync::Arc;
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use amberlog_common::dataset::Dataset;
 use amberlog_common::record::Record;
@@ -44,43 +45,103 @@ impl Binding {
     }
 }
 
-/// 候选视图中的一代：持有该代的绑定与取候选那一刻的全部批次。
+/// 一次写入的那批记录先后归入了哪些冻结代：批内行范围 → 该代的绑定。没有登记的行还在活动代，未绑定。
+///
+/// 与这批记录同生命周期，由可见集和已取出的候选视图共用：候选视图取定之后这批才被冻结（可能只冻结前几行）、绑定并提交的，
+/// 判定时仍看得到绑定（ADR-0021 第 3 条③读的是判定那一刻的绑定号）。
+#[derive(Debug, Default)]
+pub(crate) struct BatchBindings(Mutex<Vec<(Range<u32>, Arc<Binding>)>>);
+
+impl BatchBindings {
+    fn lock(&self) -> MutexGuard<'_, Vec<(Range<u32>, Arc<Binding>)>> {
+        self.0.lock().expect("批次绑定的锁未中毒")
+    }
+
+    /// 这些行归入绑定为 `binding` 的冻结代；须在该代绑定之前登记。同一批按行的先后冻结，登记的范围递增、互不重叠。
+    pub(crate) fn assign(&self, rows: Range<u32>, binding: &Arc<Binding>) {
+        self.lock().push((rows, Arc::clone(binding)));
+    }
+
+    /// 该代退回活动代：撤销它的登记。
+    pub(crate) fn unassign(&self, binding: &Arc<Binding>) {
+        self.lock().retain(|(_, b)| !Arc::ptr_eq(b, binding));
+    }
+
+    /// `rows` 中「未绑定，或绑定号大于 Q」的各段，相邻的并成一段。
+    fn participating(&self, rows: Range<u32>, q: Option<SnapshotId>) -> Vec<Range<u32>> {
+        let mut kept = Vec::new();
+        let mut from = rows.start;
+        for (assigned, binding) in self.lock().iter() {
+            let committed = binding.get().is_some_and(|p| q.is_some_and(|q| p <= q));
+            let (start, end) = (assigned.start.max(from), assigned.end.min(rows.end));
+            if !committed || start >= end {
+                continue;
+            }
+            if from < start {
+                kept.push(from..start);
+            }
+            from = end;
+        }
+        if from < rows.end {
+            kept.push(from..rows.end);
+        }
+        kept
+    }
+}
+
+/// 候选视图中的一段：取候选那一刻的批次，与它所在那批记录的绑定。
 ///
 /// 批次的列是该 stream 当前 schema 的子集，每列按 [`crate::schema::SchemaColumn::arrow_field`] 的写法
 /// （带字段 id 元数据，`_timestamp` 为不可空的 `Timestamp(Microsecond, "UTC")`）；查询把它们对齐到表 schema 后再合并。
 #[derive(Debug, Clone)]
-pub struct CandidateGeneration {
-    binding: Arc<Binding>,
-    batches: Vec<RecordBatch>,
+pub(crate) struct CandidateBatch {
+    /// `batch` 的第一行在那批记录中的行号。
+    pub(crate) start: u32,
+    pub(crate) batch: RecordBatch,
+    pub(crate) bindings: Arc<BatchBindings>,
 }
 
-impl CandidateGeneration {
-    pub(crate) fn new(binding: Arc<Binding>, batches: Vec<RecordBatch>) -> Self {
-        CandidateGeneration { binding, batches }
+impl CandidateBatch {
+    /// 整批归入绑定为 `binding` 的代。
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn assigned(binding: &Arc<Binding>, batch: RecordBatch) -> CandidateBatch {
+        let bindings = Arc::new(BatchBindings::default());
+        bindings.assign(0..batch.num_rows() as u32, binding);
+        CandidateBatch {
+            start: 0,
+            batch,
+            bindings,
+        }
+    }
+
+    fn participating(self, q: Option<SnapshotId>) -> Vec<RecordBatch> {
+        let end = self.start + self.batch.num_rows() as u32;
+        self.bindings
+            .participating(self.start..end, q)
+            .into_iter()
+            .map(|r| self.batch.slice((r.start - self.start) as usize, r.len()))
+            .collect()
     }
 }
 
-/// 一个 stream 的候选视图（ADR-0021 第 3 条①）。此后被移除的代对本视图仍可读。
+/// 一个 stream 的候选视图（ADR-0021 第 3 条①）。此后被冻结、移除的记录对本视图仍可读。
 #[derive(Debug, Clone, Default)]
 pub struct Candidates {
-    generations: Vec<CandidateGeneration>,
+    batches: Vec<CandidateBatch>,
 }
 
 impl Candidates {
-    pub(crate) fn new(generations: Vec<CandidateGeneration>) -> Self {
-        Candidates { generations }
+    pub(crate) fn new(batches: Vec<CandidateBatch>) -> Self {
+        Candidates { batches }
     }
 
-    /// 按查询读到的快照号 Q 过滤（ADR-0021 第 3 条③），返回参与本查询的各代的批次。
+    /// 按查询读到的快照号 Q 过滤（ADR-0021 第 3 条③），返回参与本查询的记录：所属的代未绑定，或绑定号大于 Q。
+    /// 归属与绑定号都取判定那一刻的。
     /// `q` 为 `None` 表示按 0 计（见 [`crate::chain::ChainReader::current`]）。判定只做一次，所以取走 `self`。
     pub fn participating(self, q: Option<SnapshotId>) -> Vec<RecordBatch> {
-        self.generations
+        self.batches
             .into_iter()
-            .filter(|g| match g.binding.get() {
-                None => true,
-                Some(p) => q.is_none_or(|q| p > q),
-            })
-            .flat_map(|g| g.batches)
+            .flat_map(|b| b.participating(q))
             .collect()
     }
 }
@@ -144,7 +205,7 @@ pub struct FrozenGeneration {
     pub last_partial: Option<u32>,
     /// 本代的记录数（内存中的与溢出的合计）。
     pub records: u64,
-    /// 本代留在内存中的记录。列是冻结时该数据集当前 schema 的子集，写法同 [`CandidateGeneration`] 的批次
+    /// 本代留在内存中的记录。列是冻结时该数据集当前 schema 的子集，写法同候选视图的批次
     /// （[`crate::schema::SchemaColumn::arrow_field`]：带字段 id，`_timestamp` 为不可空的 UTC 微秒时间戳）。
     pub batches: Vec<RecordBatch>,
     /// 本代的溢出记录（REQ-AMB-ING-HOT-BACKPRESSURE）：物化时从 WAL 读回。
@@ -211,8 +272,8 @@ mod tests {
         bound_5.bind(SnapshotId(5));
         let candidates = || {
             Candidates::new(vec![
-                CandidateGeneration::new(Arc::clone(&bound_5), vec![batch(5)]),
-                CandidateGeneration::new(Arc::clone(&unbound), vec![batch(0)]),
+                CandidateBatch::assigned(&bound_5, batch(5)),
+                CandidateBatch::assigned(&unbound, batch(0)),
             ])
         };
         let values = |q| -> Vec<i64> { candidates().participating(q).iter().map(value).collect() };
@@ -229,10 +290,7 @@ mod tests {
     #[test]
     fn binding_read_at_filter_time() {
         let g = Arc::new(Binding::default());
-        let c = Candidates::new(vec![CandidateGeneration::new(
-            Arc::clone(&g),
-            vec![batch(1)],
-        )]);
+        let c = Candidates::new(vec![CandidateBatch::assigned(&g, batch(1))]);
         g.bind(SnapshotId(3));
         g.bind(SnapshotId(2));
         assert_eq!(g.get(), Some(SnapshotId(3)), "绑定号只增不减");

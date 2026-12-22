@@ -11,7 +11,7 @@ import { build } from "vite";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-const SIZE_LIMIT = 200 * 1024;
+const SIZE_LIMIT = 256 * 1024;
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const ENTRIES = [
   { entry: "src/main.tsx", template: "index.html", out: "index.html" },

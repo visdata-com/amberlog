@@ -1,4 +1,4 @@
-// 上下文浏览的纯函数（REQ-AMB-UI-SEARCH-V2 上下文浏览一组）：两个上下文请求的写法（CONTEXT-REQUEST）与上下文结果的合成、
+// 上下文浏览的纯函数（REQ-AMB-UI-SEARCH-V15 上下文浏览一组）：两个上下文请求的写法（CONTEXT-REQUEST）与上下文结果的合成、
 // 中心行与不足的判断（CONTEXT-VIEW）。
 
 import { toJsonText, type Hit } from "../../../lib/json.ts";

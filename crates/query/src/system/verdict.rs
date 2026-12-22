@@ -73,6 +73,9 @@ pub struct Judgment {
     /// 缺失、且不按待定计的受判来源及各自的差额（按时间戳的发送数减确认数），按来源名的码点升序；
     /// 判定为 `missing` 时非空，供稳定事件 `reconciliation_missing` 的 `sources` 与 `missing`。
     pub missing: Vec<(String, u64)>,
+    /// 在 W 上报中断（TERM-SILENT-AT）、且不按待定计的来源名，按码点升序；只在判定为 `silent` 时非空，
+    /// 供 `_reconciliation` 的 `silent_source_names`（REQ-AMB-GOV-RECONCILIATION-V5）。
+    pub silent: Vec<String>,
 }
 
 /// 窗口的受判来源（TERM-JUDGED）：`sent_ts` 的键；`durable_ts_by_source` 已满上限时，其中没有的来源不算。
@@ -99,6 +102,7 @@ pub fn judge<E>(
     let pending = Judgment {
         verdict: Verdict::Pending,
         missing: Vec::new(),
+        silent: Vec::new(),
     };
     let window_end = w.window_start + MINUTE_US;
     // PENDING-GRACE
@@ -131,20 +135,23 @@ pub fn judge<E>(
         return Ok(Judgment {
             verdict: Verdict::Missing,
             missing,
+            silent: Vec::new(),
         });
     }
     if duplicate {
         return Ok(Judgment {
             verdict: Verdict::Duplicate,
             missing: Vec::new(),
+            silent: Vec::new(),
         });
     }
     if held {
         return Ok(pending);
     }
 
-    // 在 W 上报中断（TERM-SILENT-AT）：W 之前 24 小时内报过、W 没报；t 不早于 W 结束加 G 已由上面保证
-    let silent: Vec<String> = lookback()?
+    // 在 W 上报中断（TERM-SILENT-AT）：W 之前 24 小时内报过、W 没报；t 不早于 W 结束加 G 已由上面保证。
+    // 回看给出的是有序集合，`silent` 因此按码点升序
+    let mut silent: Vec<String> = lookback()?
         .into_iter()
         .filter(|s| !w.sent_ts.contains_key(s))
         .collect();
@@ -157,9 +164,13 @@ pub fn judge<E>(
     } else {
         Verdict::Undeterminable
     };
+    if verdict != Verdict::Silent {
+        silent.clear();
+    }
     Ok(Judgment {
         verdict,
         missing: Vec::new(),
+        silent,
     })
 }
 

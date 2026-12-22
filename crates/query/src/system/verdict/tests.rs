@@ -131,6 +131,29 @@ fn no_judged_sources() {
     );
 }
 
+/// 判定为上报中断时给出在 W 上报中断的来源（按码点升序，W 报过的不算）；其余判定不给。
+#[test]
+fn silent_sources_only_when_silent() {
+    let b = FakeBackfill::new();
+    let silent = |w: &CounterWindow, look: &[&str]| {
+        judge(&ds(), w, due(w), G, &b, || sources(look))
+            .unwrap()
+            .silent
+    };
+    let c = win(0, &[("a", 1)], &[("a", 1)]);
+    assert_eq!(silent(&c, &["z", "a", "B"]), vec!["B", "z"]);
+    assert!(silent(&c, &["a"]).is_empty(), "一致");
+    let none = win(0, &[], &[]);
+    assert!(silent(&none, &[]).is_empty(), "不可判定");
+    let m = win(0, &[("a", 2)], &[("a", 1)]);
+    assert!(silent(&m, &["z"]).is_empty(), "缺失");
+    // 在 W 上报中断的来源补发中：判定为待定，不给来源
+    b.set(&ds(), "z");
+    let j = judge(&ds(), &c, due(&c), G, &b, || sources(&["y", "z"])).unwrap();
+    assert_eq!(j.verdict, Verdict::Pending);
+    assert!(j.silent.is_empty());
+}
+
 /// `durable_ts_by_source` 已满 1000 个来源时，其中没有的来源不是受判来源。
 #[test]
 fn source_cap_not_judged() {

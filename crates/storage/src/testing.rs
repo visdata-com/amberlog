@@ -34,7 +34,7 @@ use crate::commit::{
 use crate::committer::CommitError;
 use crate::in_use::{InUseSnapshots, SnapshotPin};
 use crate::memtable::{
-    Binding, CandidateGeneration, Candidates, FrozenGeneration, MemtableGenerations, MemtableView,
+    Binding, CandidateBatch, Candidates, FrozenGeneration, MemtableGenerations, MemtableView,
     MemtableWriter,
 };
 use crate::schema::{SchemaColumn, StreamColumns};
@@ -238,15 +238,17 @@ impl MemtableView for FakeMemtable {
 
     fn candidates(&self, dataset: &Dataset) -> Candidates {
         let streams = lock(&self.streams);
-        let generations = streams.get(dataset).map_or_else(Vec::new, |s| {
+        let batches = streams.get(dataset).map_or_else(Vec::new, |s| {
             s.generations
                 .iter()
-                .map(|(_, binding, batches)| {
-                    CandidateGeneration::new(Arc::clone(binding), batches.clone())
+                .flat_map(|(_, binding, batches)| {
+                    batches
+                        .iter()
+                        .map(|b| CandidateBatch::assigned(binding, b.clone()))
                 })
                 .collect()
         });
-        Candidates::new(generations)
+        Candidates::new(batches)
     }
 }
 

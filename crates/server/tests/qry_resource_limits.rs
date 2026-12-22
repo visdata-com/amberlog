@@ -1055,6 +1055,117 @@ fn resource_limits_running_metric() {
     assert_eq!(running(&server), 0.0);
 }
 
+// ---- 客户端在执行中断开 ----
+
+/// 客户端断开之后，名额应在这么久之内释放。
+const RELEASE_AFTER_DISCONNECT: Duration = Duration::from_secs(2);
+
+/// 在一条新连接上发出 `SELECT * FROM app` 的 `_search` 请求，不读应答，返回连接（丢弃即断开）。`keep_alive` 为假时带
+/// `Connection: close`；浏览器的请求不带它。
+fn open_search(server: &Server, keep_alive: bool) -> std::net::TcpStream {
+    use std::io::Write;
+    let b = body("SELECT * FROM app", None);
+    let mut s = std::net::TcpStream::connect(server.addr).unwrap();
+    let mut req = format!(
+        "POST /api/default/_search HTTP/1.1\r\nHost: {}\r\nAuthorization: {BEARER}\r\n",
+        server.addr
+    );
+    if !keep_alive {
+        req.push_str("Connection: close\r\n");
+    }
+    req.push_str(&format!("Content-Length: {}\r\n\r\n{b}", b.len()));
+    s.write_all(req.as_bytes()).unwrap();
+    s
+}
+
+/// 等到 `amberlog_search_running` 等于 `n`，至多 `within`。
+#[track_caller]
+fn wait_running_within(server: &Server, n: f64, within: Duration) {
+    let deadline = Instant::now() + within;
+    loop {
+        let now = running(server);
+        if now == n {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{within:?} 内 amberlog_search_running 停在 {now}，未到 {n}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// 名额已满时客户端全部断开：名额在短时间内全部释放，紧接着连发 `query.max_concurrency` 个查询都被准入、照常作答。
+#[test]
+fn qry_search_disconnect_releases_slot() {
+    let fx = Fixture::new();
+    seed_small(&fx);
+    let gate = Gate::new(&fx, "query.after_admission");
+    let server = start(&fx, &[], &[gate.env()]);
+    let busy0 = rejected(&server, "too_many_queries");
+
+    // 缺省 4 个名额：三条长连接、一条带 `Connection: close`，都停在准入之后
+    let conns: Vec<_> = [true, true, true, false]
+        .into_iter()
+        .map(|keep_alive| open_search(&server, keep_alive))
+        .collect();
+    wait_running(&server, 4.0);
+    drop(conns);
+    wait_running_within(&server, 0.0, RELEASE_AFTER_DISCONNECT);
+
+    let qs: Vec<_> = (0..4)
+        .map(|_| spawn_search(&server, "SELECT * FROM app", None))
+        .collect();
+    wait_running(&server, 4.0);
+    assert_eq!(rejected(&server, "too_many_queries"), busy0);
+    gate.release();
+    for q in qs {
+        let r = q.join().unwrap();
+        assert_eq!(r.status, 200, "{}", r.text());
+        assert_eq!(
+            r.json()["hits"].as_array().unwrap().len(),
+            3,
+            "{}",
+            r.text()
+        );
+    }
+    assert_eq!(running(&server), 0.0);
+}
+
+/// 客户端在 DataFusion 执行之中断开（停在 `query.after_input`：数据源已交出全部输入、尚未报告结束）：执行停下（停在
+/// 暂停点的调用被丢弃），名额释放；同时在跑、没有断开的查询照常作答。
+#[test]
+fn qry_search_disconnect_stops_execution() {
+    let fx = Fixture::new();
+    seed_small(&fx);
+    let gate = Gate::new(&fx, "query.after_input");
+    let server = start(&fx, &[], &[gate.env()]);
+
+    let kept = spawn_search(&server, "SELECT * FROM app", None);
+    let dropped = open_search(&server, true);
+    let deadline = Instant::now() + WAIT;
+    while gate.held() < 2 {
+        assert!(Instant::now() < deadline, "两个查询没有都停在执行之中");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(running(&server), 2.0);
+
+    drop(dropped);
+    wait_running_within(&server, 1.0, RELEASE_AFTER_DISCONNECT);
+    assert_eq!(gate.held(), 1, "断开的查询仍停在执行之中");
+
+    gate.release();
+    let r = kept.join().unwrap();
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(
+        r.json()["hits"].as_array().unwrap().len(),
+        3,
+        "{}",
+        r.text()
+    );
+    assert_eq!(running(&server), 0.0);
+}
+
 // ---- 告警评估 ----
 
 /// 以 `clock` 的偏移、一个执行名额与一条投递到 `rx` 的规则 `r1`（`interval` 为 `1m`、`window` 为 `7d`、

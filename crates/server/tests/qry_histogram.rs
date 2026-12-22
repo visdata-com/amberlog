@@ -1,15 +1,22 @@
-//! REQ-AMB-QRY-HISTOGRAM-V2 的系统测试：以子进程启动已构建的 `amberlog`，经 `_json` 摄取、经 `_search` 查询。
+//! REQ-AMB-QRY-HISTOGRAM-V3 的系统测试：以子进程启动已构建的 `amberlog`，经 `_json` 摄取、经 `_search` 查询。
 //! 对象存储用 `file://` 临时目录。
 //!
 //! 场景「间隔的写法与换算」「histogram 调用的形态与位置」是 amberlog-query 的单元测试
 //! （`histogram_interval_parse_table`、`histogram_call_form_table`）。按查询时区对齐的各场景用 2026 年的时刻，
 //! 晚于当前的记录要放宽 `ingest.max_future` 才收得下。
+//!
+//! 对账表上的两个场景用被测进程自己写出的计数对象（摄取后 60 秒内写出），另由测试台架在上一个小时的计数对象里
+//! 补几个窗口（被测进程不为那个小时写对象），使结果不止一行。
 
 mod common;
 mod qry_common;
 
+use std::time::Duration;
+
+use common::api::{HOUR_US, MINUTE_US, now_us, settle_minute};
+use common::gov::{entry, write_counters};
 use common::{Fixture, Server};
-use qry_common::{Chain, early, hits, query};
+use qry_common::{Chain, early, eventually, hits, query};
 use serde_json::{Value, json};
 
 fn start() -> (Fixture, Server) {
@@ -263,6 +270,165 @@ fn histogram_interval_error_report_order() {
     );
     s.sql_err(
         "SELECT histogram(_timestamp, '0s'), b FROM app",
+        400,
+        "unknown_column",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 对账表：以 window_start 为时间列（REQ-AMB-QRY-HISTOGRAM-V3）
+// ---------------------------------------------------------------------------
+
+/// 对账表场景的实例与时间范围：stream `app` 已写入记录，时间范围为当前时刻前后各 1 小时，范围内 `app` 的对账行
+/// 至少有被测进程为这次摄取写出的一行，另有测试台架补在上一个小时里的窗口。
+fn reconciliation_fixture() -> (Fixture, Server, (i64, i64)) {
+    let f = Fixture::new();
+    let s = f.start(&[]);
+    // 避开小时的最后一分钟：上一个小时的最后一个窗口因此落在范围之内
+    let minute = settle_minute(Duration::from_secs(5), true);
+    let now = now_us();
+    let range = (now - HOUR_US, now + HOUR_US);
+    s.ingest_ok("app", &json!([{"k": 1}, {"k": 2}, {"k": 3}]));
+    let hour = minute.div_euclid(HOUR_US) * HOUR_US;
+    let earlier: Vec<Value> = (1..=5)
+        .map(|k| hour - k * MINUTE_US)
+        .filter(|w| *w >= range.0)
+        .map(|w| entry(w, 2, 2, json!({"vector-1": 2})))
+        .collect();
+    assert!(!earlier.is_empty());
+    write_counters(&f, "app", hour - HOUR_US, &earlier);
+    // 被测进程写出这次摄取所在分钟的计数之后，范围内的行才齐
+    eventually(
+        Duration::from_secs(60),
+        "摄取所在分钟的对账行",
+        || {
+            let rows = hits_in(
+                &s,
+                "SELECT window_start FROM _reconciliation WHERE dataset = 'default/app'",
+                range,
+                "UTC",
+            );
+            rows.iter()
+                .any(|r| r["window_start"].as_i64() >= Some(minute))
+                .then_some(())
+        },
+    );
+    (f, s, range)
+}
+
+/// 两次读到的对账行相同时返回 `read` 之间执行的 `f` 的结果：被测进程可能在两次查询之间又写出一个窗口
+/// （摄取跨过分钟边界时），那一轮作废重来。
+fn between_stable_reads<T>(
+    s: &Server,
+    range: (i64, i64),
+    rows_sql: &str,
+    mut f: impl FnMut() -> T,
+) -> (Vec<Value>, T) {
+    eventually(Duration::from_secs(60), "对账行稳定", || {
+        let before = hits_in(s, rows_sql, range, "UTC");
+        let out = f();
+        let after = hits_in(s, rows_sql, range, "UTC");
+        (before == after).then_some((before, out))
+    })
+}
+
+#[test]
+fn histogram_reconciliation_minute_buckets() {
+    let (_f, s, range) = reconciliation_fixture();
+    let (rows, h) = between_stable_reads(
+        &s,
+        range,
+        "SELECT window_start FROM _reconciliation WHERE dataset = 'default/app'",
+        || {
+            hits_in(
+                &s,
+                "SELECT histogram(window_start, '1m') AS t, count(*) AS n FROM _reconciliation \
+                 WHERE dataset = 'default/app' GROUP BY t ORDER BY t",
+                range,
+                "UTC",
+            )
+        },
+    );
+    assert!(rows.len() >= 2, "{rows:?}");
+    let mut starts: Vec<i64> = rows
+        .iter()
+        .map(|r| r["window_start"].as_i64().unwrap())
+        .collect();
+    starts.sort_unstable();
+    let want: Vec<Value> = starts.iter().map(|w| json!({"t": w, "n": 1})).collect();
+    assert_eq!(h, want);
+}
+
+#[test]
+fn histogram_reconciliation_day_by_verdict() {
+    const DAY: i64 = 86_400_000_000;
+    /// Asia/Shanghai 全年 UTC+8，没有夏令时。
+    const SHANGHAI_OFFSET: i64 = 8 * HOUR_US;
+    let (_f, s, range) = reconciliation_fixture();
+    let (rows, h) = between_stable_reads(
+        &s,
+        range,
+        "SELECT window_start, verdict, ts_durable FROM _reconciliation WHERE dataset = 'default/app'",
+        || {
+            hits_in(
+                &s,
+                "SELECT histogram(window_start, '1d') AS d, verdict, count(*) AS n, sum(ts_durable) AS have \
+                 FROM _reconciliation WHERE dataset = 'default/app' GROUP BY d, verdict ORDER BY d",
+                range,
+                "Asia/Shanghai",
+            )
+        },
+    );
+    assert!(!rows.is_empty());
+    let total: i64 = h.iter().map(|e| e["n"].as_i64().unwrap()).sum();
+    assert_eq!(total, rows.len() as i64, "{h:?}");
+    let days: Vec<i64> = h.iter().map(|e| e["d"].as_i64().unwrap()).collect();
+    assert!(days.is_sorted(), "{h:?}");
+    for e in &h {
+        let d = e["d"].as_i64().unwrap();
+        assert_eq!((d + SHANGHAI_OFFSET).rem_euclid(DAY), 0, "{e}");
+        // 该组的行：同一判定、窗口起点落在这一天
+        let members: Vec<&Value> = rows
+            .iter()
+            .filter(|r| {
+                let w = r["window_start"].as_i64().unwrap();
+                r["verdict"] == e["verdict"] && (d..d + DAY).contains(&w)
+            })
+            .collect();
+        assert_eq!(e["n"], members.len(), "{e}");
+        // sum 忽略 NULL；全为 NULL 时结果为 NULL，hit 不写该键
+        let have: Vec<i64> = members
+            .iter()
+            .filter_map(|r| r.get("ts_durable").and_then(Value::as_i64))
+            .collect();
+        let want = (!have.is_empty()).then(|| have.iter().sum::<i64>());
+        assert_eq!(e.get("have").and_then(Value::as_i64), want, "{e}");
+    }
+    for r in &rows {
+        let w = r["window_start"].as_i64().unwrap();
+        assert!(
+            h.iter().any(|e| {
+                let d = e["d"].as_i64().unwrap();
+                e["verdict"] == r["verdict"] && (d..d + DAY).contains(&w)
+            }),
+            "{r} 不在任何一组：{h:?}"
+        );
+    }
+}
+
+#[test]
+fn histogram_window_start_only_on_reconciliation() {
+    let (_f, s) = start();
+    s.ingest_ok("app", &json!([{"window_start": 1}]));
+    for sql in [
+        "SELECT histogram(window_start, '5m') FROM app",
+        "SELECT histogram(window_start, '1d') FROM _ledger",
+        "SELECT histogram(dataset, '1d') FROM _reconciliation",
+    ] {
+        s.sql_err(sql, 400, "sql_unsupported");
+    }
+    s.sql_err(
+        "SELECT histogram(_timestamp, '1d') FROM _reconciliation",
         400,
         "unknown_column",
     );

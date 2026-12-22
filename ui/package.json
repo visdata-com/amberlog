@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.ts\"",
     "build": "node build.mjs",
-    "check": "node build.mjs --check",
+    "check": "node scripts/style-check.mjs && node build.mjs --check",
+    "style-check": "node scripts/style-check.mjs",
     "dev": "vite",
     "test:dev": "node --test dev-server.test.mjs"
   },
@@ -23,5 +24,10 @@
     "@preact/preset-vite": "2.10.6",
     "typescript": "5.9.3",
     "vite": "8.3.5"
+  },
+  "pnpm": {
+    "overrides": {
+      "css-what": "^8.1.0"
+    }
   }
 }

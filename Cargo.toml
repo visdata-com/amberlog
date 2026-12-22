@@ -46,7 +46,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 # 该检查由 amberlog_common::json::parse_body 补上。
 # preserve_order：对象的键按插入次序输出（摄取应答、`/readyz` 明细、写进客户桶的计数对象与桶 manifest 的 `column_stats` 等）。
 # DataFusion 也打开了它，这里显式声明，升级 DataFusion 时键序不随之悄悄改变（ADR-0001 依赖说明）。
-serde_json = { version = "1.0.151", features = ["arbitrary_precision", "preserve_order"] }
+serde_json = { version = "1.0.157", features = ["arbitrary_precision", "preserve_order"] }
 toml = "1.1.6"
 sha2 = "0.11.0"
 rand = "0.9.5"

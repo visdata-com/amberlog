@@ -1,4 +1,4 @@
-// 条件输入的提示（REQ-AMB-UI-SEARCH-V4-INPUT-HINTS）与草稿的判定（DRAFT）：不完整的输入不悄悄变成全文条件。
+// 条件输入的提示（REQ-AMB-UI-SEARCH-V15-INPUT-HINTS）与草稿的判定（DRAFT）：不完整的输入不悄悄变成全文条件。
 import type { ValueRow } from "./FieldsBar.tsx";
 import { type Condition, type FieldOp, parseCondition, splitField, valueText } from "./sql.ts";
 
@@ -27,7 +27,7 @@ function fieldEntry(input: string, columns: readonly string[]) {
 
 const quoted = (s: string): boolean => s.length >= 2 && s.startsWith('"') && s.endsWith('"') && !s.slice(1, -1).includes('"');
 
-/** DRAFT 四种不完整的输入的提示（REQ-AMB-UI-SEARCH-V4-DRAFT）。 */
+/** DRAFT 四种不完整的输入的提示（REQ-AMB-UI-SEARCH-V15-DRAFT）。 */
 export const INCOMPLETE = {
   quote: "请补全全文内容的双引号",
   op: "请选择完整的运算符",
@@ -41,7 +41,7 @@ const PARTIAL_IS = /\S\s+IS(?:\s+(?:N|NU|NUL|NOT(?:\s+(?:N|NU|NUL))?))?$/i;
 const TRAILING_LIKE = /\S\s+LIKE$/i;
 
 /**
- * 草稿是不是不完整的输入（REQ-AMB-UI-SEARCH-V4-DRAFT），是时返回该种的提示。只看文字本身，不依赖字段表是否已取到。
+ * 草稿是不是不完整的输入（REQ-AMB-UI-SEARCH-V15-DRAFT），是时返回该种的提示。只看文字本身，不依赖字段表是否已取到。
  */
 export function incompleteHint(input: string): string | null {
   const t = input.trim();
@@ -68,12 +68,19 @@ export function conditionDraft(input: string): ConditionDraft {
 }
 
 /**
- * 输入提示（INPUT-HINTS）：空框不提示；字段名后提示运算、「字段名 运算」后提示已统计的取值；输入的文字会成为全文条件时
+ * 输入提示（INPUT-HINTS）：空框（点进来时）列出全部字段名；字段名后提示运算、「字段名 运算」后提示已统计的取值；输入的文字会成为全文条件时
  * （不成为字段条件、也不是不完整的输入），最后一项为全文项，否则不提供全文项。
  */
-export function conditionHints(input: string, columns: readonly string[], valuesOf: (field: string) => readonly ValueRow[] | null): ConditionHint[] {
+export function conditionHints(
+  input: string,
+  columns: readonly string[],
+  valuesOf: (field: string) => readonly ValueRow[] | null,
+  /** 空框时列出的字段名与先后（同字段栏）；不给时同 `columns`。 */
+  emptyNames: readonly string[] = columns,
+): ConditionHint[] {
   const s = input.trim();
-  if (s === "") return [];
+  // 点进空的条件框：列出全部字段名，不列运算、取值与全文项（REQ-AMB-UI-SEARCH-V15-INPUT-HINTS）
+  if (s === "") return emptyNames.map((name) => ({ kind: "field", text: name, fill: name + " " }));
   const draft = conditionDraft(input);
   const fulltext: ConditionHint[] = draft.condition?.kind === "text"
     ? [{ kind: "text", text: "添加全文条件：" + draft.condition.text, condition: draft.condition }]

@@ -393,6 +393,43 @@ fn gov_reconciliation_verdict_missing_consistent() {
     );
 }
 
+/// REQ-AMB-GOV-RECONCILIATION-V5：判定为 `silent` 的窗口写出停报的来源，其余判定这一列为 NULL（省略）。
+#[test]
+fn gov_reconciliation_verdict_silent_sources() {
+    use common::missed::{in_window, ingest_at, minute_ago, report};
+    let i = judged_instance();
+    let (w1, w2) = (minute_ago(20), minute_ago(19));
+    ingest_at(
+        &i.server,
+        "app",
+        Some("fw-1"),
+        &[in_window(w1, 1), in_window(w2, 1)].concat(),
+    );
+    ingest_at(&i.server, "app", Some("fw-2"), &in_window(w1, 1));
+    report(&i.server, "app", "fw-1", w1, 1);
+    report(&i.server, "app", "fw-1", w2, 1);
+    report(&i.server, "app", "fw-2", w1, 1);
+    std::thread::sleep(common::missed::SETTLE);
+    let hits = query_ok(
+        &i.server,
+        "SELECT window_start, verdict, silent_source_names FROM _reconciliation WHERE dataset = 'default/app'",
+        (w1, w2 + MINUTE_US),
+    );
+    let row = |w: i64| {
+        hits.iter()
+            .find(|h| h["window_start"] == w)
+            .unwrap_or_else(|| panic!("没有 {w} 一行：{hits:?}"))
+    };
+    assert_eq!(
+        row(w1),
+        &json!({"window_start": w1, "verdict": "consistent"})
+    );
+    assert_eq!(
+        row(w2),
+        &json!({"window_start": w2, "verdict": "silent", "silent_source_names": "fw-2"})
+    );
+}
+
 #[test]
 fn gov_reconciliation_verdict_pending_within_grace() {
     use common::missed::{SOURCE, report};

@@ -28,7 +28,7 @@ use std::time::Instant;
 use amberlog_common::dataset::{Dataset, is_valid_stream_name};
 use amberlog_common::error::Reason;
 use amberlog_common::schema::{ColumnType, TIMESTAMP_COLUMN};
-use amberlog_storage::chain::{ChainReader, FileEntry};
+use amberlog_storage::chain::{ChainReader, FileEntry, Snapshot};
 use amberlog_storage::cold::{ColdReadError, ColdReader};
 use amberlog_storage::fault;
 use amberlog_storage::gate::DatasetGates;
@@ -181,6 +181,7 @@ impl SearchResponse {
 pub fn check_static(sql: &str) -> Result<(), QueryError> {
     let query = sql::parse(sql)?;
     if let Some(table) = SystemTable::from_name(&query.stream) {
+        system::check(table, &query)?;
         bind::bind(&query, &table.schema(), &TimeZone::UTC)?;
         return Ok(());
     }
@@ -199,8 +200,40 @@ fn forbidden() -> QueryError {
 }
 
 /// 文件或桶的时间区间 `[min, max]`（两端都含）与查询范围 `[start, end)` 是否有交集。
-fn overlaps(min: i64, max: i64, req: &SearchRequest) -> bool {
-    min < req.end_time && max >= req.start_time
+fn overlaps(min: i64, max: i64, start: i64, end: i64) -> bool {
+    min < end && max >= start
+}
+
+/// 快照 `snapshot` 中时间区间与查询范围 `[start, end)` 相交、且 `keep` 留下的热层数据文件，连同所在桶的标签（两级时间
+/// 剪枝，REQ-AMB-QRY-COLUMN-PRUNING：先按快照 `buckets` 的时间区间，墓碑桶与无交集的桶不读其桶 manifest；再按桶
+/// manifest `files` 的时间区间）。`_search` 的规划与 `_field_profile` 的「范围内的数据文件」都取自这里。
+pub(crate) async fn hot_files<'s>(
+    chain: &dyn ChainReader,
+    dataset: &Dataset,
+    snapshot: &'s Snapshot,
+    start: i64,
+    end: i64,
+    keep: impl Fn(&FileEntry) -> bool,
+) -> Result<Vec<(&'s str, FileEntry)>, QueryError> {
+    let mut files = Vec::new();
+    for bucket in &snapshot.buckets {
+        let (Some(min), Some(max)) = (bucket.time_min, bucket.time_max) else {
+            continue; // 墓碑桶
+        };
+        if !overlaps(min, max, start, end) {
+            continue;
+        }
+        let manifest = chain.bucket_manifest(dataset, snapshot, bucket).await?;
+        files.extend(
+            manifest
+                .files
+                .iter()
+                .filter(|f| overlaps(f.min_timestamp, f.max_timestamp, start, end))
+                .filter(|f| keep(f))
+                .map(|f| (bucket.bucket.as_str(), f.clone())),
+        );
+    }
+    Ok(files)
 }
 
 /// 占用执行名额的查询从哪里来（REQ-AMB-QRY-RESOURCE-LIMITS-V2「占用执行名额的查询」）：二者走同一条报告顺序、
@@ -335,6 +368,8 @@ impl Engine {
         let query = sql::parse(&req.sql)?;
 
         if let Some(table) = SystemTable::from_name(&query.stream) {
+            // 定义该表的块规定的 `sql_unsupported`，与子集校验同一位
+            system::check(table, &query)?;
             // 能查系统表的角色已在路径一步核对过；这里只按请求体一步记下所查的表
             if viewer.decide(Target::System(&query.stream)) == Decision::Forbidden {
                 return Err(forbidden());
@@ -389,29 +424,20 @@ impl Engine {
 
         // 规划：两级时间剪枝，再按文件级列统计剪枝（REQ-AMB-QRY-COLUMN-PRUNING，只对热层），最后按等值 bloom 剪枝
         let checks = prune::checks(query.filter.as_ref());
-        let mut files: Vec<(&str, FileEntry)> = Vec::new();
-        if let Some(snapshot) = &snapshot {
-            for bucket in &snapshot.buckets {
-                let (Some(min), Some(max)) = (bucket.time_min, bucket.time_max) else {
-                    continue; // 墓碑桶
-                };
-                if !overlaps(min, max, req) {
-                    continue;
-                }
-                let manifest = self
-                    .chain
-                    .bucket_manifest(&dataset, snapshot, bucket)
-                    .await?;
-                files.extend(
-                    manifest
-                        .files
-                        .iter()
-                        .filter(|f| overlaps(f.min_timestamp, f.max_timestamp, req))
-                        .filter(|f| !prune::impossible(&checks, f, &schema))
-                        .map(|f| (bucket.bucket.as_str(), f.clone())),
-                );
+        let mut files: Vec<(&str, FileEntry)> = match &snapshot {
+            Some(snapshot) => {
+                hot_files(
+                    self.chain.as_ref(),
+                    &dataset,
+                    snapshot,
+                    req.start_time,
+                    req.end_time,
+                    |f| !prune::impossible(&checks, f, &schema),
+                )
+                .await?
             }
-        }
+            None => Vec::new(),
+        };
         let mut cold_part = match (&snapshot, cold_version) {
             (Some(s), Some(v)) => Some(
                 cold::plan(
@@ -595,6 +621,8 @@ impl Engine {
             governance: &self.governance,
             chain: self.chain.as_ref(),
             gates: &self.gates,
+            memtable: self.memtable.as_ref(),
+            cold: self.cold.as_ref(),
             org,
             start_time: req.start_time,
             end_time: req.end_time,

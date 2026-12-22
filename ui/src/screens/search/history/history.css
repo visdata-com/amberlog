@@ -4,26 +4,24 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
+/* 浮在最上层（高于停靠的详情与提示），点之外即关（Popover.tsx） */
 #search .history-panel {
   position: absolute;
-  z-index: 10;
+  z-index: 30;
   right: 0;
   top: 100%;
   width: min(36em, 90vw);
   max-height: 60vh;
   overflow: auto;
-  margin-top: 2px;
-  padding: 4px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  margin-top: var(--space-1);
+  padding: var(--space-1);
 }
 
 #search .history-panel ol {
-  margin: 0 0 4px;
+  margin: 0 0 var(--space-1);
   padding: 0;
   list-style: none;
 }
@@ -34,9 +32,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 4px;
-  background: var(--panel);
+  gap: var(--space-2);
+  padding: var(--space-1) 0 var(--space-1) var(--space-2);
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+  background: var(--panel-raised);
   z-index: 1;
 }
 
@@ -44,18 +44,18 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 8px;
+  gap: 0 var(--space-2);
   width: 100%;
-  padding: 4px 6px;
+  padding: var(--space-1) var(--space-2);
   text-align: left;
   color: var(--text);
   background: none;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 #search .history-item:hover {
-  background: var(--amber-soft);
+  background: var(--hover-bg);
 }
 
 #search .history-item .time {
@@ -63,20 +63,21 @@
 }
 
 #search .history-sql {
+  font-family: var(--font-family-mono);
   white-space: pre-wrap;
   word-break: break-all;
 }
 
+#search .history-clear { margin: 0 var(--space-2) var(--space-1); font-size: var(--font-size-sm); }
+
 #search .history .confirm {
   position: absolute;
-  z-index: 11;
+  z-index: 30;
   right: 0;
   top: 100%;
-  padding: 6px 8px;
+  margin-top: var(--space-1);
+  padding: var(--space-2);
   white-space: nowrap;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 4px;
 }
 
 @media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
@@ -94,3 +95,4 @@
     margin: 0;
   }
 }
+#search .history-undo { margin: var(--space-1) var(--space-2); }

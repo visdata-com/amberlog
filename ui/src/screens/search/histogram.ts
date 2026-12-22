@@ -1,5 +1,5 @@
 // 分布图的分桶：按 REQ-AMB-QRY-HISTOGRAM-V2 的取值规则在浏览器里自算桶起点，
-// 与服务端一致（REQ-AMB-UI-SEARCH-HIST-INTERVAL、HIST-DRAW、HIST-ZOOM）。
+// 与服务端一致（REQ-AMB-UI-SEARCH-V15-HIST-INTERVAL、HIST-DRAW、HIST-ZOOM）。
 
 import { type Zone, UTC_ZONE, floorDiv } from "./zone.ts";
 
@@ -7,7 +7,7 @@ const US_PER_S = 1000000n;
 const US_PER_DAY = 86400n * US_PER_S;
 export const MAX_BARS = 100;
 
-/** 十三档间隔（REQ-AMB-UI-SEARCH-HIST-INTERVAL），都不满足时取整数天数。 */
+/** 十三档间隔（REQ-AMB-UI-SEARCH-V15-HIST-INTERVAL），都不满足时取整数天数。 */
 export const INTERVALS: readonly (readonly [string, bigint])[] = ([
   ["1s", 1n], ["5s", 5n], ["10s", 10n], ["30s", 30n], ["1m", 60n], ["5m", 300n], ["10m", 600n],
   ["30m", 1800n], ["1h", 3600n], ["3h", 10800n], ["6h", 21600n], ["12h", 43200n], ["1d", 86400n],
@@ -85,7 +85,7 @@ export function chooseInterval(start: bigint, end: bigint, zone: Zone): { name: 
 }
 
 /**
- * 点柱或拖选的缩放范围（REQ-AMB-UI-SEARCH-HIST-ZOOM）：所选首桶起点至末桶的下一个分桶起点，
+ * 点柱或拖选的缩放范围（REQ-AMB-UI-SEARCH-V15-HIST-ZOOM）：所选首桶起点至末桶的下一个分桶起点，
  * 与原范围取交集。
  */
 export function zoomRange(first: bigint, last: bigint, i: bigint, zone: Zone, range: readonly [bigint, bigint]): [bigint, bigint] {

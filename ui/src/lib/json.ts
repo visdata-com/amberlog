@@ -1,4 +1,4 @@
-// 保留原文的 JSON 解析（REQ-AMB-UI-CONSOLE-VALUE-RAW）：数字保留十进制原文、不经浮点换算，对象保留键的先后。
+// 保留原文的 JSON 解析（REQ-AMB-UI-CONSOLE-V17-VALUE-RAW）：数字保留十进制原文、不经浮点换算，对象保留键的先后。
 
 /** JSON 数字：保留响应里的十进制原文。 */
 export class Num {

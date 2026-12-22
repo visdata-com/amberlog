@@ -1,151 +1,34 @@
-/* 单条详情的样式：检索屏右侧的浮层。颜色只用 style.css 的变量。 */
+/* 单条详情：停靠在结果表右侧的一栏，不遮住表。颜色只用 style.css 的变量。 */
 
-#s-detail {
-  position: fixed;
-  z-index: 20;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(680px, 94vw);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 14px 18px;
-  overflow: auto;
-  background: var(--panel-raised);
-  border-left: 1px solid var(--line);
-  box-shadow: var(--shadow-md);
-}
+#s-detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#s-detail .detail-head { display: flex; flex: none; align-items: center; gap: var(--space-1); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); }
+#s-detail .detail-time { min-width: 0; margin-right: var(--space-2); overflow: hidden; font-weight: var(--font-weight-semibold); text-overflow: ellipsis; white-space: nowrap; }
+#s-detail .detail-pos { flex: none; color: var(--muted); font-size: var(--font-size-sm); white-space: nowrap; }
+#s-detail .up > svg { transform: rotate(-90deg); }
+#s-detail .down > svg { transform: rotate(90deg); }
+#s-detail .detail-tabs { display: flex; flex: none; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); }
+#s-detail .detail-tabs .seg > button { height: 24px; padding: 0 var(--space-3); font-size: var(--font-size-sm); }
+#s-detail .detail-filter { height: 28px; min-height: 0; padding-block: 0; padding-left: var(--space-2); font-size: var(--font-size-sm); }
+#s-detail .detail-context { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px var(--space-3); padding: 0 var(--space-4) var(--space-2); }
+#s-detail .detail-context > button { display: inline-flex; align-items: center; gap: var(--space-1); }
+#s-detail .detail-context > label { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--font-size-sm); cursor: pointer; }
+#s-detail .detail-body { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); }
 
-.detail-backdrop {
-  position: fixed;
-  z-index: 19;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  background: rgba(10, 20, 28, 0.36);
-  border: none;
-  border-radius: 0;
-  cursor: default;
-}
-
-.detail-backdrop:hover:not(:disabled) {
-  background: rgba(10, 20, 28, 0.42);
-  border: none;
-}
-
-#s-detail .detail-head,
-#s-detail .detail-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-}
-
-#s-detail .detail-head {
-  position: sticky;
-  top: -14px;
-  z-index: 1;
-  padding: 4px 0 8px;
-  background: var(--panel-raised);
-  border-bottom: 1px solid var(--line);
-}
-
-#s-detail .detail-time {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  color: var(--muted);
-}
-
-#s-detail .detail-tabs button[aria-selected="true"] {
-  background: var(--button);
-  color: var(--button-text);
-  border-color: var(--button);
-}
-
-#s-detail .detail-tabs {
-  padding-top: 4px;
-}
-
-#s-detail .detail-filter {
-  flex: 1;
-  min-width: 8em;
-}
-
-#s-detail .hint {
-  margin: 0;
-}
-
-#s-detail .detail-fields th,
-#s-detail .detail-fields td {
-  white-space: normal;
-  word-break: break-all;
-}
-
-#s-detail .detail-fields tr:hover td {
-  background: var(--panel-subtle);
-}
-
-#s-detail .detail-fields .group-name th {
-  padding-top: 8px;
-  color: var(--muted);
-  font-weight: 600;
-}
-
-#s-detail .detail-fields .key {
-  width: 30%;
-  color: var(--text);
-  font-weight: 500;
-}
-
-#s-detail .detail-fields .adds {
-  white-space: nowrap;
-  text-align: right;
-}
-
-#s-detail .detail-fields .adds button {
-  padding: 0 6px;
-  font-size: 12px;
-}
-
-#s-detail .detail-fields .adds button + button {
-  margin-left: 4px;
-}
-
-#s-detail .detail-json {
-  margin: 0;
-  padding: 8px;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-@media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
-  #s-detail {
-    left: var(--visible-left, 0px);
-    top: var(--visible-top, 0px);
-    right: auto;
-    bottom: auto;
-    width: var(--visible-width, 100%);
-    height: var(--visible-height, 100vh);
-    height: var(--visible-height, 100dvh);
-    padding: max(12px, env(safe-area-inset-top, 0px)) var(--page-right)
-      max(12px, env(safe-area-inset-bottom, 0px)) var(--page-left);
-    border-left: none;
-  }
-
-  #s-detail .detail-head {
-    top: 0;
-  }
-}
-
-#s-detail .detail-context {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-}
+#s-detail .detail-fields { width: 100%; table-layout: fixed; }
+#s-detail .detail-fields :is(th, td) { position: static; height: 32px; padding: var(--space-1) var(--space-2); vertical-align: middle; background: none; }
+#s-detail .detail-fields th.key { width: 38%; padding-left: var(--space-4); overflow: hidden; color: var(--muted); font-size: var(--font-size-sm); font-weight: var(--font-weight-normal); letter-spacing: 0; text-overflow: ellipsis; }
+/* 值写全：长的折行，不截断（详情是读一条记录的地方） */
+#s-detail .detail-fields td.value { font-family: var(--font-family-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 每行三个按钮位（=、≠、加为列），没有「加为列」的行留空位：各行的按钮上下对齐 */
+#s-detail .detail-fields td.adds { width: 108px; padding: 0 var(--space-2) 0 0; white-space: nowrap; }
+#s-detail .detail-fields td.adds > span { display: grid; grid-template-columns: repeat(4, 24px); justify-content: end; }
+#s-detail .detail-copied { flex: none; color: var(--muted); font-size: var(--font-size-sm); white-space: nowrap; }
+#s-detail .detail-tabs > .link { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--font-size-sm); }
+#s-detail .detail-long { margin-left: var(--space-2); font-family: var(--font-family-base); font-size: var(--font-size-sm); }
+#s-detail .detail-fields td.adds button { color: var(--muted-faint); }
+#s-detail .detail-fields tr:hover td.adds button { color: var(--muted); }
+#s-detail .detail-fields td.adds button:hover { color: var(--link); }
+#s-detail .detail-fields tr.dim td.value { color: var(--muted); }
+#s-detail .detail-fields .group-name th { height: 26px; padding-left: var(--space-4); color: var(--muted-faint); font-size: var(--font-size-sm); font-weight: var(--font-weight-normal); background: var(--panel-subtle); }
+#s-detail .detail-fields tbody tr:last-child td { border-bottom: 1px solid var(--line); }
+#s-detail .detail-json { margin: 0; padding: var(--space-3) var(--space-4); font-family: var(--font-family-mono); line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }

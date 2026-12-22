@@ -407,6 +407,14 @@ impl Viewer for ScopedViewer {
                 .any(|s| s.contains(&dataset.stream))
     }
 
+    fn queries(&self, dataset: &Dataset) -> bool {
+        self.all
+            || self
+                .querier
+                .as_ref()
+                .is_some_and(|s| s.contains(&dataset.stream))
+    }
+
     fn sees_all(&self) -> bool {
         self.all
     }
