@@ -2,7 +2,7 @@
 
 [English](api.md)
 
-> 适用于 Amberlog 0.1.0。
+> 适用于 Amberlog 0.2.0。
 
 本文说明 Amberlog 的 HTTP 接口：写入、检索、字段列表、系统表、错误结构、认证和运维端点。每个例子都在测试环境里实际运行过，文中的响应是实际得到的响应（`took`、`scan_*`、`x-request-id` 这类每次不同的值除外）。
 
@@ -20,10 +20,11 @@
 | `POST` | `/api/{org}/{stream}/_sent` | 是 | 上报采集端的发送数（[第 3 节](#3-发送数上报-_sent)） |
 | `POST` | `/api/{org}/_search` | 是 | SQL 检索，也用于查询系统表（[第 4 节](#4-检索-_search)、[第 6 节](#6-系统表)） |
 | `GET` | `/api/{org}/{stream}/_fields` | 是 | 字段列表（[第 5 节](#5-字段列表-_fields)） |
+| `GET` | `/api/version` | 是 | 服务端的版本号与提交号（[第 8 节](#8-运维端点)） |
 | `GET` | `/healthz` | 否 | 存活探针（[第 8 节](#8-运维端点)） |
 | `GET` | `/readyz` | 否 | 就绪探针 |
 | `GET` | `/metrics` | 是 | Prometheus 指标 |
-| `GET` | `/ui` | 否 | 检索界面（浏览器打开） |
+| `GET` | `/ui`、`/ui/search`、`/ui/ledger`、`/ui/reconciliation` | 否 | 检索界面（浏览器打开） |
 | `GET`、`HEAD` | `/iceberg/v1/...` | 是 | Apache Iceberg REST 只读目录，供外部查询引擎使用（[第 9 节](#9-iceberg-只读目录)） |
 
 路径参数：
@@ -48,7 +49,7 @@ export TOKEN='change-me-to-a-random-token'  # 配置项 auth.token 的值
 
 例子写入的记录用固定时间戳，在 2026-10-20 08:00 UTC 前后；文中的输出来自这个时间之后 72 小时以内的一次运行。离这些时间戳超过 72 小时再跑时，它们的小时桶已经越过入湖水位（默认 72 小时），写入后很快入湖，有三处输出会不同：6.1 节 `_ledger` 例子的 `tier` 是 `hot_cold`，不是 `hot`；第 9 节取表的例子返回表的元数据，不是 404；超过 96 小时（入湖水位加 `lifecycle.lake_alert_after`，都取默认值）时，日志里还多一条 `lake_backlog_high` 警告。
 
-### 1.3 认证
+### 1.3 认证与授权
 
 `/api/`、`/metrics` 与 `/iceberg/` 下的请求要带请求头：
 
@@ -56,14 +57,17 @@ export TOKEN='change-me-to-a-random-token'  # 配置项 auth.token 的值
 Authorization: Bearer <令牌>
 ```
 
-- 令牌就是配置项 `auth.token` 的值，逐字节比较。方案名 `Bearer` 不区分大小写。
+- 令牌是三种之一：配置项 `auth.token` 的值、服务令牌，或 OIDC 身份平台签发的访问令牌。方案名 `Bearer` 不区分大小写。
 - 不接受放在查询参数或 Cookie 里的令牌。
-- 令牌缺失、方案不是 `Bearer`、令牌不对，或请求带了多个 `Authorization` 头时，回 HTTP 401、`reason` 为 `unauthorized`，并带响应头 `WWW-Authenticate: Bearer`。
+- 令牌缺失、方案不是 `Bearer`、令牌不对或已过期，或请求带了多个 `Authorization` 头时，回 HTTP 401、`reason` 为 `unauthorized`，并带响应头 `WWW-Authenticate: Bearer`。
 - 在 `/api/` 下，认证先于路由：没有有效令牌时，不存在的路径也回 401，不回 404。
 - `/healthz`、`/readyz` 与 `/ui` 不要求令牌。
 - 配置项 `auth.enabled` 为 false 时，全部端点都不要求令牌。
 
-当前版本只有这一个令牌，没有授权模型：持有令牌的请求可以访问全部 `/api/` 端点与目录端点。
+`auth.token` 可以访问全部端点与全部数据集。服务令牌与身份平台令牌能访问什么，取决于它们的角色与范围，见 [访问控制与单点登录](access-control.zh-CN.md)：
+
+- 令牌有效、但没有端点所需的角色，或写入的数据集不在写入范围内时，回 HTTP 403、`reason` 为 `forbidden`，并带响应头 `WWW-Authenticate: Bearer error="insufficient_scope"`。
+- 查询范围外的数据集，得到的应答与数据集不存在时相同（`stream_not_found`）。
 
 ```sh
 curl -sS -i -X POST "$AMBERLOG/api/default/app/_json" -d '[]'
@@ -73,6 +77,8 @@ curl -sS -i -X POST "$AMBERLOG/api/default/app/_json" -d '[]'
 HTTP/1.1 401 Unauthorized
 content-type: application/json
 www-authenticate: Bearer
+x-content-type-options: nosniff
+cache-control: no-store
 x-request-id: 06cd844ed432f7470000000d
 
 {"code":401,"reason":"unauthorized","message":"missing or invalid credentials"}
@@ -89,10 +95,13 @@ curl -sS -i "$AMBERLOG/healthz" -H "x-request-id: my-trace-123"
 ```text
 HTTP/1.1 200 OK
 content-type: application/json
+x-content-type-options: nosniff
 x-request-id: my-trace-123
 
 {"status":"ok"}
 ```
+
+每个响应另带 `X-Content-Type-Options: nosniff`；`/api/`、`/metrics` 与 `/iceberg/` 下的响应另带 `Cache-Control: no-store`。
 
 ### 1.5 请求体
 
@@ -516,7 +525,7 @@ FROM _reconciliation WHERE dataset = 'default/app' GROUP BY day, verdict ORDER B
 2. `invalid_time_range`（400）：`end_time` 不大于 `start_time`，或有负值。
 3. `invalid_sql`（400）：SQL 无法解析，或除空白、注释和 `;` 外什么都没有。
 4. `sql_unsupported`（400）：用到了子集以外的写法，或查询 `_field_profile` 时没有点名数据集（[第 6.4 节](#64-_field_profile字段概况)）。
-5. `stream_not_found`（400）：`FROM` 的数据集不存在，或名字不合规则。
+5. `forbidden`（403）：令牌只能查系统表、不能查数据集，而 `FROM` 写的是数据集。`stream_not_found`（400）：`FROM` 的数据集不存在、名字不合规则，或不在令牌的范围内。
 6. 数据集停用：`unsupported_format_version`（503）或 `internal`（500）。
 7. `too_many_queries`（429）：同时执行的查询数已达 `query.max_concurrency`。立即拒绝，不排队，可以稍后重试。
 8. 读对象存储失败：`unavailable`（503）。
@@ -575,6 +584,7 @@ curl -sS "$AMBERLOG/api/default/app/_fields" -H "Authorization: Bearer $TOKEN"
 - 查询系统表时 `scan_*` 都是 0。
 - 系统表的数据由计数对象和评估记录生成，写出有延迟：写入或评估之后，约一分钟内出现在系统表里。
 - `_reconciliation` 与 `_ledger` 的 `WHERE` 里写了 `dataset = '<数据集>'`（以 `AND` 连接）时，只读这些数据集的数据，查询更快。`_alert_evaluations` 写 `rule = '<规则名>'` 同理。查询 `_field_profile` 必须这样写 `dataset = '<数据集>'`。
+- 令牌只看得到其角色与范围允许的行（[访问控制与单点登录](access-control.zh-CN.md) 第 1.2 节），其余的行略去，不报错。
 
 ### 6.1 `_ledger`：数据资产台账
 
@@ -696,6 +706,7 @@ webhook_url = "https://hooks.example.com/amberlog"
 | `delivery` | Utf8 | 通知结果：`delivered`、`delivered_after_retry`、`abandoned`、`not_attempted` |
 | `attempts` | Int64 | 发出的通知请求次数 |
 | `last_http_status` | Int64 | 最后一次通知请求收到的状态码 |
+| `target` | Utf8 | 规则所查的对象：`<org>/<stream>`，或系统表名。0.2.0 之前的版本写的记录为 NULL |
 
 ```sh
 curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKEN" -d "{\"query\": {
@@ -734,7 +745,7 @@ Amberlog 用清单为每个热层数据文件记下的列统计（每一列的�
 - 数据集里除 `_timestamp` 以外的每个字段一行，字段与类型同 `_fields` 所给。
 - 查询必须点名数据集：`WHERE` 里要有 `dataset = '<数据集>'`，与其余条件以 `AND` 连接。没有时回 HTTP 400，`reason` 为 `sql_unsupported`，因为那样要读全部数据集的清单。
 - 点名的数据集不存在或已停用时，没有它的行，不报错。
-- 持有令牌的请求可以查任何数据集，与其他系统表相同（第 1.3 节）。
+- 只有查询者角色看得到行，而且只限范围内的数据集：这张表给出数据里的取值。
 - 对象存储不可访问、读不到清单或冷层元数据时，回 HTTP 503，`reason` 为 `unavailable`，不用其余数据算出的结果作答。
 
 **怎样读：**
@@ -788,8 +799,8 @@ curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKE
 - 对 `HEAD` 请求的错误响应没有响应体。
 - 5xx 的 `message` 不含内部路径、对象键、存储端点、桶名或底层库的原始错误。详细原因在运行日志里，用 `x-request-id` 查找。
 - 已发布的 `reason` 不会删除，也不会改变含义。新版本可能增加新的 `reason`，客户端要能处理不认识的值。
-- 状态码只有 400、401、404、405、413、415、429、500、503。
-- 405 响应带 `Allow` 头，列出该路径支持的方法。401 响应带 `WWW-Authenticate: Bearer`。
+- 状态码只有 400、401、403、404、405、413、415、429、500、503。
+- 405 响应带 `Allow` 头，列出该路径支持的方法。401 响应带 `WWW-Authenticate: Bearer`，403 响应带 `WWW-Authenticate: Bearer error="insufficient_scope"`。
 
 ### 7.2 `reason` 一览
 
@@ -808,6 +819,7 @@ curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKE
 | `numeric_overflow` | 400 | 聚合结果溢出 |
 | `query_memory_exceeded` | 400 | 单个查询的内存超过 `query.max_memory_bytes` |
 | `unauthorized` | 401 | 令牌缺失或无效 |
+| `forbidden` | 403 | 令牌有效，但没有这项操作的权限 |
 | `org_not_found` | 404 | 路径里的组织不存在 |
 | `not_found` | 404 | 路径不存在 |
 | `namespace_not_found`、`table_not_found` | 404 | 只用于 `/iceberg/` |
@@ -831,11 +843,12 @@ curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKE
 3. 路由与方法：404 `not_found`、405 `method_not_allowed`。
 4. `{org}`：404 `org_not_found`。
 5. `{stream}`：400 `invalid_stream_name`。
-6. 数据集状态（只对路径含 `{stream}` 的端点）：503 `unsupported_format_version`，或 500 `internal`。
-7. 来源标识（只对 `_json`）：400 `invalid_request`。
-8. `Content-Encoding`：415 `unsupported_encoding`。
-9. 请求体大小与解压：413 `payload_too_large`、400 `invalid_encoding`。
-10. 请求体解析：400 `invalid_json` 等。
+6. 按路径判定授权：403 `forbidden`；`_fields` 的数据集不在范围内时为 400 `stream_not_found`。
+7. 数据集状态（只对路径含 `{stream}` 的端点）：503 `unsupported_format_version`，或 500 `internal`。
+8. 来源标识（只对 `_json`）：400 `invalid_request`。限定了来源的令牌在第 6 步就回 403 `forbidden`。
+9. `Content-Encoding`：415 `unsupported_encoding`。
+10. 请求体大小与解压：413 `payload_too_large`、400 `invalid_encoding`。
+11. 请求体解析：400 `invalid_json` 等。
 
 停机期间，在途的请求在 `server.shutdown_timeout`（默认 10 秒）内照常完成。
 
@@ -877,7 +890,7 @@ curl -sS "$AMBERLOG/readyz"
 
 ### 8.3 `GET /metrics`
 
-Prometheus 文本格式（`Content-Type: text/plain; version=0.0.4; charset=utf-8`），要求令牌。Prometheus 抓取配置里用 `authorization.credentials_file` 读令牌文件，不要把令牌直接写进配置（[运维指南](operations.zh-CN.md) 第 3.1 节）。
+Prometheus 文本格式（`Content-Type: text/plain; version=0.0.4; charset=utf-8`），要求有指标读者或管理员角色的令牌。Prometheus 抓取配置里用 `authorization.credentials_file` 读令牌文件，不要把令牌直接写进配置（[运维指南](operations.zh-CN.md) 第 3.1 节）。
 
 ```sh
 curl -sS "$AMBERLOG/metrics" -H "Authorization: Bearer $TOKEN" | grep -v '^#' | grep amberlog_ingest_records_total
@@ -904,6 +917,21 @@ amberlog_ingest_records_total{org="default",stream="app",outcome="rejected"} 5
 | `amberlog_alert_evaluations_total{rule,outcome}` | counter | 告警评估次数，按结局 |
 | `amberlog_alert_deliveries_total{rule,result}` | counter | 告警通知结果，`result` 为 `delivered` 或 `abandoned` |
 | `amberlog_reconciliation_windows{org,stream,verdict}` | gauge | 最近一次后台漏采判定中（过去 24 小时），各判定结果的窗口个数 |
+| `amberlog_auth_denied_total{status}` | counter | 以 401 或 403 答复的请求数，`status` 为 `401` 或 `403` |
+| `amberlog_authz_reload_failures_total` | counter | 重读授权文件时内容无效或读不到的次数 |
+| `amberlog_oidc_fetch_failures_total` | counter | 取身份平台的说明文档或公钥失败的次数 |
+
+### 8.4 `GET /api/version`
+
+返回服务端的版本号与提交号。有任一角色的有效令牌都能读。
+
+```sh
+curl -sS "$AMBERLOG/api/version" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{"version":"0.2.0","commit":"bfb46b91061f"}
+```
 
 ## 9. Iceberg 只读目录
 
@@ -919,6 +947,7 @@ Amberlog 在 `/iceberg/` 下提供 Apache Iceberg REST 目录规范的只读子�
 
 - 命名空间是组织名，表名是数据集名。数据进入冷层（入湖）以后，表才存在。
 - `{prefix}` 必须等于配置项 `storage.prefix`。
+- 令牌要有查询者、目录读者或管理员角色，只看得到范围内的表；其他表回 404，与不存在时相同。没有这些角色的令牌得到 403，`type` 为 `ForbiddenException`。
 - 目录**不下发存储凭据**（`config` 恒为 `{}`）。外部引擎要用自己配置的、只能读冷层前缀的存储凭据读数据文件。
 - 错误体的形状与 `/api/` 不同，按 Iceberg REST 规范：`{"error":{"message":"...","type":"NoSuchTableException","code":404,"reason":"table_not_found"}}`。
 - 不在七个端点之内的路径回 405，`Allow` 为空。
@@ -946,7 +975,7 @@ curl -sS "$AMBERLOG/iceberg/v1/amberlog/namespaces/default/tables/app" -H "Autho
 
 ## 10. 检索界面 `/ui`
 
-在浏览器里打开 `<Amberlog 地址>/ui`，可以检索、查看台账与对账。页面不要求令牌，页面里输入令牌后，由它代你调用上面的 `_search` 与 `_fields` 接口。检索屏的字段栏用 `_field_profile`（第 6.4 节），对账屏在 `_reconciliation` 上用 `histogram(window_start, …)`（第 4.6 节）。页面不向外部地址发请求。
+在浏览器里打开 `<Amberlog 地址>/ui`，可以检索、查看台账与对账。页面不要求令牌，页面里输入令牌后，由它代你调用上面的 `_search` 与 `_fields` 接口。检索屏的字段栏用 `_field_profile`（第 6.4 节），对账屏在 `_reconciliation` 上用 `histogram(window_start, …)`（第 4.6 节）。页面不向外部地址发请求。配置了经身份平台登录时，页面另显示「登录」，点它会打开身份平台的登录页（[访问控制与单点登录](access-control.zh-CN.md) 第 3.4 节）。
 
 ```sh
 curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' "$AMBERLOG/ui"

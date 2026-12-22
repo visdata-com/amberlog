@@ -2,7 +2,7 @@
 
 [中文](api.zh-CN.md)
 
-> Applies to Amberlog 0.1.0.
+> Applies to Amberlog 0.2.0.
 
 This document describes the HTTP interface of Amberlog: ingestion, search, the field list, system tables, the error structure, authentication and the operational endpoints. Every example was actually run in a test environment. The responses shown are the actual responses, except for values that change every time, such as `took`, `scan_*` and `x-request-id`.
 
@@ -20,10 +20,11 @@ All endpoints are on the same address, the one that `server.http_addr` gives.
 | `POST` | `/api/{org}/{stream}/_sent` | Yes | Report the sent counts of a collector ([section 3](#3-sent-count-reporting-_sent)) |
 | `POST` | `/api/{org}/_search` | Yes | SQL search; also used to query system tables ([section 4](#4-search-_search), [section 6](#6-system-tables)) |
 | `GET` | `/api/{org}/{stream}/_fields` | Yes | Field list ([section 5](#5-field-list-_fields)) |
+| `GET` | `/api/version` | Yes | Version and commit ID of the server ([section 8](#8-operational-endpoints)) |
 | `GET` | `/healthz` | No | Liveness probe ([section 8](#8-operational-endpoints)) |
 | `GET` | `/readyz` | No | Readiness probe |
 | `GET` | `/metrics` | Yes | Prometheus metrics |
-| `GET` | `/ui` | No | Search UI (open it in a browser) |
+| `GET` | `/ui`, `/ui/search`, `/ui/ledger`, `/ui/reconciliation` | No | Search UI (open it in a browser) |
 | `GET`, `HEAD` | `/iceberg/v1/...` | Yes | Apache Iceberg REST read-only catalog, for external query engines ([section 9](#9-iceberg-read-only-catalog)) |
 
 Path parameters:
@@ -48,7 +49,7 @@ The examples in this document ran on a new instance, in the order in which they 
 
 The examples write records with fixed timestamps around 2026-10-20 08:00 UTC, and the outputs shown come from a run within 72 hours after that time. If you run the examples more than 72 hours after these timestamps, their hour bucket is already past the lake-entry watermark (default 72 hours) and enters the lake soon after the write. Then three outputs differ: `tier` in the `_ledger` example of section 6.1 is `hot_cold` instead of `hot`; the get-table example in section 9 returns the table metadata instead of 404; and, if more than 96 hours have passed (the lake-entry watermark plus `lifecycle.lake_alert_after`, both at their defaults), the log has one `lake_backlog_high` warning.
 
-### 1.3 Authentication
+### 1.3 Authentication and authorization
 
 Requests under `/api/`, `/metrics` and `/iceberg/` must carry this request header:
 
@@ -56,14 +57,17 @@ Requests under `/api/`, `/metrics` and `/iceberg/` must carry this request heade
 Authorization: Bearer <token>
 ```
 
-- The token is the value of the configuration key `auth.token`. Amberlog compares it byte by byte. The scheme name `Bearer` is case-insensitive.
+- The token is one of three: the value of the configuration key `auth.token`, a service token, or an access token from your OIDC identity platform. The scheme name `Bearer` is case-insensitive.
 - Amberlog does not accept a token in a query parameter or in a cookie.
-- If the token is missing, the scheme is not `Bearer`, the token is wrong, or the request has more than one `Authorization` header, Amberlog returns HTTP 401 with `reason` `unauthorized` and the response header `WWW-Authenticate: Bearer`.
+- If the token is missing, the scheme is not `Bearer`, the token is wrong or expired, or the request has more than one `Authorization` header, Amberlog returns HTTP 401 with `reason` `unauthorized` and the response header `WWW-Authenticate: Bearer`.
 - Under `/api/`, authentication comes before routing: without a valid token, a path that does not exist also returns 401, not 404.
 - `/healthz`, `/readyz` and `/ui` do not require a token.
 - When the configuration key `auth.enabled` is false, no endpoint requires a token.
 
-This release has only this one token and no authorization model: a request with the token can access all `/api/` endpoints and the catalog endpoints.
+`auth.token` can access all endpoints and all datasets. What a service token or an identity-platform token can access depends on its roles and their scopes; see [Access control and single sign-on](access-control.md):
+
+- A valid token without the role that the endpoint needs, or a write to a dataset outside the writer scope, gets HTTP 403 with `reason` `forbidden` and the response header `WWW-Authenticate: Bearer error="insufficient_scope"`.
+- A query on a dataset outside the scope gets the same response as a dataset that does not exist (`stream_not_found`).
 
 ```sh
 curl -sS -i -X POST "$AMBERLOG/api/default/app/_json" -d '[]'
@@ -73,6 +77,8 @@ curl -sS -i -X POST "$AMBERLOG/api/default/app/_json" -d '[]'
 HTTP/1.1 401 Unauthorized
 content-type: application/json
 www-authenticate: Bearer
+x-content-type-options: nosniff
+cache-control: no-store
 x-request-id: 06cd844ed432f7470000000d
 
 {"code":401,"reason":"unauthorized","message":"missing or invalid credentials"}
@@ -89,10 +95,13 @@ curl -sS -i "$AMBERLOG/healthz" -H "x-request-id: my-trace-123"
 ```text
 HTTP/1.1 200 OK
 content-type: application/json
+x-content-type-options: nosniff
 x-request-id: my-trace-123
 
 {"status":"ok"}
 ```
+
+Every response also has `X-Content-Type-Options: nosniff`. Responses under `/api/`, `/metrics` and `/iceberg/` also have `Cache-Control: no-store`.
 
 ### 1.5 Request body
 
@@ -516,7 +525,7 @@ When a `_search` request has more than one problem, Amberlog reports only the fi
 2. `invalid_time_range` (400): `end_time` is not greater than `start_time`, or a value is negative.
 3. `invalid_sql` (400): the SQL cannot be parsed, or it contains nothing except whitespace, comments and `;`.
 4. `sql_unsupported` (400): the SQL uses a form outside the subset, or a query on `_field_profile` does not name a dataset ([section 6.4](#64-_field_profile-field-profile)).
-5. `stream_not_found` (400): the dataset in `FROM` does not exist, or its name breaks the rules.
+5. `forbidden` (403): the token can query system tables but not datasets, and `FROM` names a dataset. `stream_not_found` (400): the dataset in `FROM` does not exist, its name breaks the rules, or it is outside the scope of the token.
 6. The dataset is disabled: `unsupported_format_version` (503) or `internal` (500).
 7. `too_many_queries` (429): the number of queries running at the same time has reached `query.max_concurrency`. Amberlog rejects the request immediately and does not queue it. You can retry later.
 8. Reading object storage fails: `unavailable` (503).
@@ -575,6 +584,7 @@ Query system tables with `_search`, in the same way as datasets: write the syste
 - When you query a system table, all `scan_*` values are 0.
 - Amberlog generates the data of the system tables from counter objects and evaluation records, and writes it with a delay. After ingestion or an evaluation, the data appears in the system tables within about one minute.
 - When the `WHERE` clause of a `_reconciliation` or `_ledger` query has `dataset = '<dataset>'` (joined with `AND`), Amberlog reads only the data of those datasets, and the query is faster. The same applies to `rule = '<rule name>'` for `_alert_evaluations`. A `_field_profile` query must have `dataset = '<dataset>'` in this form.
+- A token sees only the rows that its roles and scopes allow (section 1.2 of [Access control and single sign-on](access-control.md)). The other rows are left out without an error.
 
 ### 6.1 `_ledger`: data asset ledger
 
@@ -696,6 +706,7 @@ Amberlog writes one record after each evaluation ends. The retention period of t
 | `delivery` | Utf8 | The notification result: `delivered`, `delivered_after_retry`, `abandoned` or `not_attempted` |
 | `attempts` | Int64 | The number of notification requests sent |
 | `last_http_status` | Int64 | The status code received for the last notification request |
+| `target` | Utf8 | What the rule queries: `<org>/<stream>`, or the name of a system table. NULL in records that versions before 0.2.0 wrote |
 
 ```sh
 curl -sS -X POST "$AMBERLOG/api/default/_search" -H "Authorization: Bearer $TOKEN" -d "{\"query\": {
@@ -734,7 +745,7 @@ Amberlog computes the rows from the column statistics that the manifest keeps fo
 - One row for each field of the dataset except `_timestamp`. The fields and types are the same as `_fields` gives.
 - The query must name the dataset: the `WHERE` clause must have `dataset = '<dataset>'`, joined with the rest by `AND`. Without it, Amberlog returns HTTP 400 with `reason` `sql_unsupported`, because the query would have to read the manifests of all datasets.
 - A named dataset that does not exist or is disabled has no rows. This is not an error.
-- Any request with the token can query any dataset, as with the other system tables (section 1.3).
+- Only the querier role sees rows, and only for the datasets in its scope: the table shows values from the data.
 - When the manifest or the cold-tier metadata cannot be read because object storage is not accessible, the query returns HTTP 503 with `reason` `unavailable`. Amberlog does not return a result computed from part of the data.
 
 **How to read the values:**
@@ -788,8 +799,8 @@ Except under `/iceberg/`, the body of every 4xx and 5xx response is a JSON objec
 - An error response to a `HEAD` request has no body.
 - The `message` of a 5xx response does not contain internal paths, object keys, storage endpoints, storage bucket names or raw errors from underlying libraries. The detailed cause is in the runtime log. Find it with `x-request-id`.
 - A published `reason` is never removed and never changes its meaning. New releases can add new `reason` values. Clients must handle values that they do not recognize.
-- The only status codes are 400, 401, 404, 405, 413, 415, 429, 500 and 503.
-- A 405 response has an `Allow` header that lists the methods that the path supports. A 401 response has `WWW-Authenticate: Bearer`.
+- The only status codes are 400, 401, 403, 404, 405, 413, 415, 429, 500 and 503.
+- A 405 response has an `Allow` header that lists the methods that the path supports. A 401 response has `WWW-Authenticate: Bearer`, and a 403 response has `WWW-Authenticate: Bearer error="insufficient_scope"`.
 
 ### 7.2 `reason` values
 
@@ -808,6 +819,7 @@ Except under `/iceberg/`, the body of every 4xx and 5xx response is a JSON objec
 | `numeric_overflow` | 400 | An aggregate result overflowed |
 | `query_memory_exceeded` | 400 | The memory of a single query exceeds `query.max_memory_bytes` |
 | `unauthorized` | 401 | The token is missing or not valid |
+| `forbidden` | 403 | The token is valid, but it has no permission for this operation |
 | `org_not_found` | 404 | The organization in the path does not exist |
 | `not_found` | 404 | The path does not exist |
 | `namespace_not_found`, `table_not_found` | 404 | Used only for `/iceberg/` |
@@ -831,11 +843,12 @@ Amberlog checks requests under `/api/` in the order below. The first step that f
 3. Route and method: 404 `not_found`, 405 `method_not_allowed`.
 4. `{org}`: 404 `org_not_found`.
 5. `{stream}`: 400 `invalid_stream_name`.
-6. Dataset status (only for endpoints whose path contains `{stream}`): 503 `unsupported_format_version`, or 500 `internal`.
-7. Source identifier (only for `_json`): 400 `invalid_request`.
-8. `Content-Encoding`: 415 `unsupported_encoding`.
-9. Request body size and decompression: 413 `payload_too_large`, 400 `invalid_encoding`.
-10. Request body parsing: 400 `invalid_json` and others.
+6. Authorization by path: 403 `forbidden`, or 400 `stream_not_found` for `_fields` on a dataset outside the scope.
+7. Dataset status (only for endpoints whose path contains `{stream}`): 503 `unsupported_format_version`, or 500 `internal`.
+8. Source identifier (only for `_json`): 400 `invalid_request`. A token that is limited to certain sources gets 403 `forbidden` in step 6 instead.
+9. `Content-Encoding`: 415 `unsupported_encoding`.
+10. Request body size and decompression: 413 `payload_too_large`, 400 `invalid_encoding`.
+11. Request body parsing: 400 `invalid_json` and others.
 
 During shutdown, in-flight requests complete as usual within `server.shutdown_timeout` (default 10 seconds).
 
@@ -877,7 +890,7 @@ curl -sS "$AMBERLOG/readyz"
 
 ### 8.3 `GET /metrics`
 
-Prometheus text format (`Content-Type: text/plain; version=0.0.4; charset=utf-8`). Requires a token. In the Prometheus scrape configuration, read the token from a file with `authorization.credentials_file`. Do not write the token directly into the configuration (section 3.1 of the [Operations guide](operations.md)).
+Prometheus text format (`Content-Type: text/plain; version=0.0.4; charset=utf-8`). Requires a token with the metrics reader or the administrator role. In the Prometheus scrape configuration, read the token from a file with `authorization.credentials_file`. Do not write the token directly into the configuration (section 3.1 of the [Operations guide](operations.md)).
 
 ```sh
 curl -sS "$AMBERLOG/metrics" -H "Authorization: Bearer $TOKEN" | grep -v '^#' | grep amberlog_ingest_records_total
@@ -904,6 +917,21 @@ amberlog_ingest_records_total{org="default",stream="app",outcome="rejected"} 5
 | `amberlog_alert_evaluations_total{rule,outcome}` | counter | The number of alert evaluations, by outcome |
 | `amberlog_alert_deliveries_total{rule,result}` | counter | Alert notification results. `result` is `delivered` or `abandoned` |
 | `amberlog_reconciliation_windows{org,stream,verdict}` | gauge | The number of windows with each verdict in the most recent background missed-collection check (past 24 hours) |
+| `amberlog_auth_denied_total{status}` | counter | Requests answered with 401 or 403. `status` is `401` or `403` |
+| `amberlog_authz_reload_failures_total` | counter | How many times Amberlog read the authorization file again and found invalid contents, or could not read it |
+| `amberlog_oidc_fetch_failures_total` | counter | How many times Amberlog could not get the discovery document or the public keys of the identity platform |
+
+### 8.4 `GET /api/version`
+
+Returns the version and the commit ID of the server. Any valid token with at least one role can read it.
+
+```sh
+curl -sS "$AMBERLOG/api/version" -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{"version":"0.2.0","commit":"bfb46b91061f"}
+```
 
 ## 9. Iceberg read-only catalog
 
@@ -919,6 +947,7 @@ Under `/iceberg/`, Amberlog provides a read-only subset of the Apache Iceberg RE
 
 - The namespace is the organization name, and the table name is the dataset name. A table exists only after data enters the cold tier (lake entry).
 - `{prefix}` must equal the configuration key `storage.prefix`.
+- A token needs the querier, catalog reader or administrator role. It sees only the tables in its scope; any other table returns 404, as if it did not exist. A token without one of these roles gets 403 with `type` `ForbiddenException`.
 - The catalog **does not hand out storage credentials** (`config` is always `{}`). To read the data files, external engines must use their own configured storage credentials, which can only read the cold-tier prefix.
 - The error body has a different shape from the one under `/api/`. It follows the Iceberg REST specification: `{"error":{"message":"...","type":"NoSuchTableException","code":404,"reason":"table_not_found"}}`.
 - A path that is not one of the seven endpoints returns 405 with an empty `Allow`.
@@ -946,7 +975,7 @@ curl -sS "$AMBERLOG/iceberg/v1/amberlog/namespaces/default/tables/app" -H "Autho
 
 ## 10. Search UI `/ui`
 
-Open `<Amberlog address>/ui` in a browser to search and to view the ledger and reconciliation. The page does not require a token. After you enter the token in the page, the page calls the `_search` and `_fields` endpoints above for you. The field panel of the Search screen uses `_field_profile` (section 6.4), and the Reconciliation screen uses `histogram(window_start, …)` on `_reconciliation` (section 4.6). The page does not send requests to external addresses.
+Open `<Amberlog address>/ui` in a browser to search and to view the ledger and reconciliation. The page does not require a token. After you enter the token in the page, the page calls the `_search` and `_fields` endpoints above for you. The field panel of the Search screen uses `_field_profile` (section 6.4), and the Reconciliation screen uses `histogram(window_start, …)` on `_reconciliation` (section 4.6). The page does not send requests to external addresses. When you configure login through an identity platform, the page also shows 登录 (Log in), and a click on it opens the login page of the platform (section 3.4 of [Access control and single sign-on](access-control.md)).
 
 ```sh
 curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' "$AMBERLOG/ui"

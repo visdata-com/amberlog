@@ -8,7 +8,7 @@
 
 ## 状态
 
-这是 Amberlog 的第一个公开版本，处在早期阶段。部署之前，请先读 [已知限制与路线图](docs/known-limitations.zh-CN.md)，按自己的场景确定使用范围。
+Amberlog 处在早期阶段（0.x）。部署之前，请先读 [已知限制与路线图](docs/known-limitations.zh-CN.md)，按自己的场景确定使用范围。
 
 ## 数据主权
 
@@ -47,8 +47,8 @@ docker compose up -d --wait
 从 [Releases](https://github.com/visdata-com/amberlog/releases) 下载对应平台的安装包（Linux x86_64 或 aarch64，要求 glibc 2.28 及以上），解包后用本地磁盘试一下。下面的命令以 x86_64 安装包为例，还要用到 `openssl`（生成令牌）和 `curl`：
 
 ```sh
-tar -xzf amberlog-0.1.0-x86_64-unknown-linux-gnu.tar.gz
-cd amberlog-0.1.0-x86_64-unknown-linux-gnu
+tar -xzf amberlog-0.2.0-x86_64-unknown-linux-gnu.tar.gz
+cd amberlog-0.2.0-x86_64-unknown-linux-gnu
 TOKEN=$(openssl rand -hex 32)
 echo "$TOKEN"    # 不能为空；第二个终端还要用它
 mkdir -p /tmp/amberlog/store
@@ -89,6 +89,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 | [配置项参考](docs/configuration.zh-CN.md) | 全部配置项、环境变量、启动检查与退出码 |
 | [API 参考](docs/api.zh-CN.md) | 写入、检索、系统表、错误、运维端点、Iceberg 只读目录 |
 | [检索界面与告警](docs/ui-and-alerting.zh-CN.md) | 台账、对账、检索三屏，定时告警 |
+| [访问控制与单点登录](docs/access-control.zh-CN.md) | 服务令牌、内置角色、按数据集授权、OIDC 登录 |
 | [运维指南](docs/operations.zh-CN.md) | 健康检查、指标与告警、停机与升级、审计证据、优雅退役 |
 | [外部引擎直读指南](docs/external-engines.zh-CN.md) | 用 DuckDB、Spark、Trino、Apache Flink、Apache Doris、ClickHouse、StarRocks 读冷层表 |
 | [已知限制与路线图](docs/known-limitations.zh-CN.md) | 这个版本还做不到的事，以及以后的方向 |

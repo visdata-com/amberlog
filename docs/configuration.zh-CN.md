@@ -2,7 +2,7 @@
 
 [English](configuration.md)
 
-> 适用于 Amberlog 0.1.0。
+> 适用于 Amberlog 0.2.0。
 
 本文列出 Amberlog 的全部配置项：每一项的含义、默认值、取值范围和对应的环境变量名。文中的环境变量名、取值范围、必填项与退出码都在 Linux 上实测过。
 
@@ -14,7 +14,7 @@ Amberlog 从三处取配置，优先级从高到低：
 2. **配置文件**：TOML 格式，用 `--config <路径>` 指定。不给 `--config` 时不读任何配置文件。
 3. **内置默认值**。
 
-配置只在启动时读取。改了配置要重启进程才生效。例外：入站 TLS 的证书与私钥文件的内容会自动重读（见 [`server.tls.cert_file`](#server)）。
+配置只在启动时读取。改了配置要重启进程才生效。例外：入站 TLS 的证书与私钥文件（见 [`server.tls.cert_file`](#server)）和授权文件（见 [`auth.authz_file`](#auth)）会自动重读。
 
 ### 1.1 配置键与环境变量名
 
@@ -78,8 +78,8 @@ url = "s3://my-bucket/amberlog"
 
 | 子命令 | 必填的配置项 |
 |---|---|
-| `amberlog serve` | `object_store.url`、`wal.dir`；`auth.enabled` 为 true（默认）时还有 `auth.token`；`object_store.url` 为 `s3://` 时还有 `object_store.s3.conditional_put` |
-| `amberlog catalog` | `object_store.url`；`auth.enabled` 为 true 时还有 `auth.token` |
+| `amberlog serve` | `object_store.url`、`wal.dir`；`auth.enabled` 为 true（默认）时，`auth.token` 与 `auth.authz_file` 至少配一个；`object_store.url` 为 `s3://` 时还有 `object_store.s3.conditional_put` |
+| `amberlog catalog` | `object_store.url`；`auth.enabled` 为 true 时，`auth.token` 与 `auth.authz_file` 至少配一个 |
 | `amberlog retire` | `object_store.url`、`wal.dir`；`object_store.url` 为 `s3://` 时还有 `object_store.s3.conditional_put` |
 | `amberlog evidence export`、`amberlog evidence verify` | `object_store.url` |
 
@@ -120,6 +120,11 @@ url = "s3://my-bucket/amberlog"
 - 接受的私钥：未加口令的 RSA（2048、3072、4096 位，PKCS#8 或 PKCS#1 编码）、ECDSA（P-256、P-384，PKCS#8 或 SEC1 编码）、Ed25519（PKCS#8 编码）。私钥必须与证书文件里的第一张证书匹配。
 - 文件不存在、不可读、内容无效，或私钥与证书不匹配时，以退出码 2 退出。
 - 运行中替换两个文件的内容，不需要重启：进程每隔不超过 60 秒读一次两个文件；内容变成新的有效证书与私钥以后，最迟 120 秒，新建立的连接就使用新证书。已建立的连接不受影响。新内容无效时，进程继续用原来的证书，并输出一条 `tls_reload_failed` 错误日志。
+
+**连接**（`serve` 与 `catalog`，固定，不能配置）：
+
+- 从连接建立起，或从上一个响应发完起，30 秒内没有收全请求头，Amberlog 就关闭连接。空闲满 30 秒的连接也因此关闭。
+- 只受理 HTTP/1.1 与 HTTP/1.0，不受理 HTTP/2。
 
 ### storage
 
@@ -167,10 +172,19 @@ url = "s3://my-bucket/amberlog"
 
 | 配置键 | 环境变量 | 默认值 | 范围 | 说明 |
 |---|---|---|---|---|
-| `auth.enabled` | `AMBERLOG_AUTH__ENABLED` | `true` | 布尔 | 为 false 时关闭认证：全部端点都不要求令牌，`auth.token` 不再必填，启动时输出一条 `auth_disabled` 警告日志 |
-| `auth.token` | `AMBERLOG_AUTH__TOKEN` | 无（`serve`、`catalog` 在认证开启时必填） | 只含 `A`–`Z`、`a`–`z`、`0`–`9` 与 `.` `_` `~` `+` `/` `-`，末尾可以跟若干个 `=`（RFC 6750 的 `b64token`）。空字符串视同没有配置 | 访问令牌。客户端在请求头里发送 `Authorization: Bearer <令牌>`。`/api/`、`/metrics` 与 `/iceberg/` 下的请求要求令牌；`/healthz`、`/readyz` 不要求 |
+| `auth.enabled` | `AMBERLOG_AUTH__ENABLED` | `true` | 布尔 | 为 false 时关闭认证：全部端点都不要求令牌，也不做授权判定，`auth.token` 与 `auth.authz_file` 不再必填，启动时输出一条 `auth_disabled` 警告日志 |
+| `auth.token` | `AMBERLOG_AUTH__TOKEN` | 无 | 只含 `A`–`Z`、`a`–`z`、`0`–`9` 与 `.` `_` `~` `+` `/` `-`，末尾可以跟若干个 `=`（RFC 6750 的 `b64token`）。空字符串视同没有配置 | 管理员的令牌，可以访问全部端点与全部数据集。客户端在请求头里发送 `Authorization: Bearer <令牌>`。`/api/`、`/metrics` 与 `/iceberg/` 下的请求要求令牌；`/healthz`、`/readyz` 不要求。短于 32 个字符时照常启动，并输出一条 `auth_token_short` 警告日志 |
+| `auth.authz_file` | `AMBERLOG_AUTH__AUTHZ_FILE` | 无 | 文件路径。空字符串视同没有配置 | 授权文件：服务令牌，以及身份平台的组到角色的映射。格式见 [访问控制与单点登录](access-control.zh-CN.md)。启动时文件不存在、不可读或无效，以退出码 2 退出。运行中每 60 秒重读一次 |
+| `auth.oidc.issuer` | `AMBERLOG_AUTH__OIDC__ISSUER` | 无 | 以 `https://` 开头的绝对 URL | OIDC 身份平台的签发方。配置以后，也接受这个平台签发的访问令牌 |
+| `auth.oidc.audience` | `AMBERLOG_AUTH__OIDC__AUDIENCE` | 无（配了 `auth.oidc.issuer` 时必填） | 字符串 | 访问令牌的 `aud` 声明里必须含有的值 |
+| `auth.oidc.subject_claim` | `AMBERLOG_AUTH__OIDC__SUBJECT_CLAIM` | `sub` | 非空字符串 | 标识用户的声明的名字 |
+| `auth.oidc.groups_claim` | `AMBERLOG_AUTH__OIDC__GROUPS_CLAIM` | `groups` | 非空字符串 | 列出组的声明的名字 |
+| `auth.oidc.ca_file` | `AMBERLOG_AUTH__OIDC__CA_FILE` | 无 | 文件路径。空字符串视同没有配置 | 连接身份平台时，在系统根证书之外另外信任的 CA 证书（PEM） |
+| `auth.oidc.client_id` | `AMBERLOG_AUTH__OIDC__CLIENT_ID` | 无 | 字符串。必须与 `client_secret` 成对配置 | 检索界面登录用的客户端编号 |
+| `auth.oidc.client_secret` | `AMBERLOG_AUTH__OIDC__CLIENT_SECRET` | 无 | 字符串 | 检索界面登录用的客户端密钥 |
+| `auth.oidc.scope` | `AMBERLOG_AUTH__OIDC__SCOPE` | `openid` | 非空字符串 | 检索界面登录时请求的范围 |
 
-令牌可以这样生成：
+可以这样生成 `auth.token` 的值（服务令牌用 `amberlog token new` 生成）：
 
 ```sh
 openssl rand -hex 32
@@ -203,6 +217,7 @@ openssl rand -hex 32
 |---|---|---|---|---|
 | `log.level` | `AMBERLOG_LOG__LEVEL` | `info` | `error`、`warn`、`info`、`debug`、`trace`（只能小写） | 运行日志的级别。[稳定事件](#8-稳定的日志事件)不受这个级别过滤 |
 | `log.format` | `AMBERLOG_LOG__FORMAT` | `json` | `json` 或 `text` | 运行日志写到 stderr。`json` 时每行是一个 JSON 对象，含 `ts`（RFC 3339 UTC）、`level` 与 `msg`。`text` 的行格式可能随版本变化，要按日志做告警或解析时用 `json` |
+| `log.access` | `AMBERLOG_LOG__ACCESS` | `reads` | `none`、`reads` 或 `all`（只能小写） | 为哪些端点输出 `access` 事件：`reads` 为检索、字段列表与目录；`all` 另含写入与 `/metrics`。`access_denied` 总是输出 |
 
 ### lifecycle 与 compaction
 
@@ -213,7 +228,7 @@ Amberlog 把每个数据集的记录按 `_timestamp` 分进一小时一个的时
 | `lifecycle.seal_grace` | `AMBERLOG_LIFECYCLE__SEAL_GRACE` | `10m` | 时长，大于 0 | 时间桶结束后再过多久封口。封口以后，桶里大小相近的小文件会被合并 |
 | `lifecycle.lake_watermark` | `AMBERLOG_LIFECYCLE__LAKE_WATERMARK` | `72h` | 时长，大于 0，且大于 `lifecycle.seal_grace` | 时间桶结束后再过多久入湖。入湖以后，这些数据由外部引擎可直接读取的 Iceberg 表承载 |
 | `lifecycle.lake_alert_after` | `AMBERLOG_LIFECYCLE__LAKE_ALERT_AFTER` | `24h` | 时长，大于 0 | 某个数据集的入湖积压时长从不超过它变为超过它时，输出一条 `lake_backlog_high` 警告日志 |
-| `compaction.target_file_bytes` | `AMBERLOG_COMPACTION__TARGET_FILE_BYTES` | `134217728`（128 MiB） | 整数，不小于 1 | 目标文件大小。封口合并只合并小于它一半的文件；冷层合并合并小于它的文件，其中早先冷层合并写出的文件要小于它的一半；入湖与合并写出的每个文件不超过它（只含一条记录的文件除外） |
+| `compaction.target_file_bytes` | `AMBERLOG_COMPACTION__TARGET_FILE_BYTES` | `134217728`（128 MiB） | 整数，不小于 1 | 目标文件大小。封口合并与冷层合并都只合并小于它一半的文件；入湖与合并写出的每个文件不超过它（只含一条记录的文件除外） |
 | `cold_compaction.check_interval` | `AMBERLOG_COLD_COMPACTION__CHECK_INTERVAL` | `24h` | 时长，大于 0 | 冷层合并的检查间隔。冷层合并把一天分区里的小文件合并成大文件 |
 
 ### 巡检与快照保留
@@ -304,13 +319,17 @@ Amberlog 把每个数据集的记录按 `_timestamp` 分进一小时一个的时
 | `object_store.s3.access_key_id` 与 `object_store.s3.secret_access_key` 成对配置 | 指出未配置的那个 |
 | 配置了 `object_store.s3.sse_kms_key_id` 时，`object_store.s3.server_side_encryption` 为 `sse_kms` | 指出两个键名 |
 | `alerts.missed_collection.enabled` 为 true 时，配置了 `alerts.missed_collection.webhook_url` | 指出 `alerts.missed_collection` |
+| 配了 `auth.oidc.issuer` 时，配置了 `auth.oidc.audience` | 指出 `auth.oidc.audience` |
+| 配了 `auth.oidc.issuer` 且认证开启时，配置了 `auth.authz_file`（`serve` 与 `catalog`） | 指出两个键 |
+| `auth.oidc.client_id` 与 `auth.oidc.client_secret` 成对配置 | 指出没有配置的那个 |
+| 配了 `auth.oidc.client_id` 或 `auth.oidc.client_secret` 时，配置了 `auth.oidc.issuer` | 指出 `auth.oidc.issuer` |
 
 ## 6. 各运行方式下起作用的配置项
 
 | 子命令 | 起作用的配置项 |
 |---|---|
 | `amberlog serve` | 全部 |
-| `amberlog catalog`（只读目录模式） | `server.http_addr`、`server.shutdown_timeout`、`server.tls.cert_file`、`server.tls.key_file`、`server.behind_tls_proxy`、`storage.prefix`、`object_store.url`、`object_store.s3.endpoint`、`object_store.s3.region`、`object_store.s3.access_key_id`、`object_store.s3.secret_access_key`、`object_store.s3.force_path_style`、`object_store.s3.ca_file`、`auth.enabled`、`auth.token`、`log.level`、`log.format` |
+| `amberlog catalog`（只读目录模式） | `server.http_addr`、`server.shutdown_timeout`、`server.tls.cert_file`、`server.tls.key_file`、`server.behind_tls_proxy`、`storage.prefix`、`object_store.url`、`object_store.s3.endpoint`、`object_store.s3.region`、`object_store.s3.access_key_id`、`object_store.s3.secret_access_key`、`object_store.s3.force_path_style`、`object_store.s3.ca_file`、`auth.enabled`、`auth.token`、`auth.authz_file`、`auth.oidc.issuer`、`auth.oidc.audience`、`auth.oidc.subject_claim`、`auth.oidc.groups_claim`、`auth.oidc.ca_file`、`log.level`、`log.format`、`log.access` |
 | `amberlog retire` | `storage.prefix`、`storage.commit_max_retries`、`storage.delete_delay`、`object_store.url`、`object_store.s3.*` 各项、`wal.dir`、`ingest.max_columns`、`flush.max_records`、`ingest.max_backlog_memory_bytes`、`compaction.target_file_bytes`、`index_hints`、`retention.period`（只记入退役记录，不执行到期删除）、`log.level`、`log.format` |
 | `amberlog evidence export`、`amberlog evidence verify` | `storage.prefix`、`object_store.url`、`object_store.s3.*` 中除服务端加密两项以外的各项、`log.level`、`log.format`。不创建、不读写 `wal.dir` |
 
@@ -335,12 +354,13 @@ Amberlog 把每个数据集的记录按 `_timestamp` 分进一小时一个的时
 
 ## 8. 稳定的日志事件
 
-下列 14 个事件的日志行带字段 `event`，取值为事件名。它们的字段名只增不删、不改名，也不受 `log.level` 过滤，可以用来建告警。其他日志行的文字可能随版本变化。
+下列 19 个事件的日志行带字段 `event`，取值为事件名。它们的字段名只增不删、不改名，也不受 `log.level` 过滤，可以用来建告警。其他日志行的文字可能随版本变化。
 
 | 事件 | `level` | 何时输出 | 其余字段 |
 |---|---|---|---|
 | `starting` | `info` | 配置校验通过后的第一行日志。配置有错（退出码 2）时不输出 | `version` |
-| `auth_disabled` | `warn` | `auth.enabled` 为 false，在 `starting` 之后、`ready` 之前 | |
+| `auth_disabled` | `warn` | `auth.enabled` 为 false，在 `starting` 之后、`ready` 之前 | `authz_file_ignored`（布尔：是否配置了 `auth.authz_file`） |
+| `auth_token_short` | `warn` | `auth.token` 短于 32 个字符，在 `starting` 之后、`ready` 之前 | `length`、`min_length`（恒为 32） |
 | `plaintext_listen` | `warn` | 非回环地址以明文监听（见明文监听的规则） | `http_addr` |
 | `object_store_plaintext` | `warn` | `object_store.s3.endpoint` 以 `http://` 开头 | `endpoint`（去掉用户名口令与查询串） |
 | `webhook_plaintext` | `warn` | 每条 `webhook_url` 为 `http://` 的启用的规则各一次 | `rule`、`url`（去掉查询串） |
@@ -353,6 +373,10 @@ Amberlog 把每个数据集的记录按 `_timestamp` 分进一小时一个的时
 | `tls_reload_failed` | `error` | 证书重读读到无效内容，同一份无效内容只输出一次 | `cert_file`、`key_file` |
 | `reconciliation_missing` | `warn` | 漏采判定把一个窗口判为缺失 | `dataset`、`window_start`、`sources`、`missing` |
 | `source_silent` | `warn` | 漏采判定发现某个来源上报中断 | `dataset`、`source`、`last_window_start` |
+| `access` | `info` | 答复了一个请求，且它的端点在 `log.access` 所含之列 | `principal`、`principal_name`、`roles`、`endpoint`、`method`、`dataset`、`status`、`request_id` |
+| `access_denied` | `warn` | 以 403 答复了一个请求 | 与 `access` 相同 |
+| `authz_reload_failed` | `error` | 运行中授权文件的内容无效或读不到；同一份无效内容只输出一次 | `authz_file` |
+| `oidc_unavailable` | `warn` | 取不到身份平台的说明文档或公钥；连续失败只在第一次输出 | `issuer`、`url` |
 
 `log.format` 为 `text` 时这些事件同样输出，但行格式可能随版本变化。
 
@@ -362,7 +386,7 @@ Amberlog 把每个数据集的记录按 `_timestamp` 分进一小时一个的时
 |---|---|
 | 0 | 正常退出（含 `--version`） |
 | 1 | 其他启动失败 |
-| 2 | 命令行用法错误；配置文件不存在、不可读或不是合法 TOML；配置错误（缺少必填项、不认识的键、取值不合法、配置项之间的约束、TLS 证书或 CA 文件无效、告警规则或索引提示无效）；对象存储不支持条件写；存储前缀已经退役（`serve`） |
+| 2 | 命令行用法错误；配置文件不存在、不可读或不是合法 TOML；配置错误（缺少必填项、不认识的键、取值不合法、配置项之间的约束、TLS 证书或 CA 文件无效、授权文件无效、告警规则或索引提示无效）；对象存储不支持条件写；存储前缀已经退役（`serve`） |
 | 3 | `wal.dir` 无法创建或不可写；对象存储不可访问；读取 WAL 或已有数据失败；S3 凭据环境变量取值不合法 |
 | 4 | `server.http_addr` 无法监听 |
 | 5、6 | 只用于离线子命令：5 表示做完了但发现了问题，6 表示没做完。各子命令的含义见 [运维指南](operations.zh-CN.md) 第 6.2、6.3、7.2 节 |
@@ -377,10 +401,12 @@ amberlog catalog [--config <path>]
 amberlog retire [--config <path>]
 amberlog evidence export [--config <path>] --dataset <org>/<stream> [--from <t>] [--to <t>] --output <path>
 amberlog evidence verify [--config <path>] --evidence <path> [--previous <path>] [--retention <时长>]
+amberlog token new
 amberlog --version
 ```
 
 - `--config=<path>` 与 `--config <path>` 等价。`--config` 出现多次或缺路径时按用法错误处理。
+- `amberlog token new` 生成一个服务令牌，输出两行：令牌和它的哈希。它不接受参数，也不读配置。见 [访问控制与单点登录](access-control.zh-CN.md)。
 - `amberlog --version` 输出一行 `amberlog <版本号> (<提交号>)`。
 - 没有子命令、子命令不认识或参数不认识时，向 stderr 输出用法，以退出码 2 退出。
 - 只能用配置文件和环境变量配置，没有对应每个配置项的命令行参数。

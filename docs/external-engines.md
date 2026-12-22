@@ -2,7 +2,7 @@
 
 [中文](external-engines.zh-CN.md)
 
-> Applies to Amberlog 0.1.0.
+> Applies to Amberlog 0.2.0.
 
 This guide is for people who want to read Amberlog data with other query engines: where the cold-tier tables are, how to find them, how to configure each engine and write the SQL, and which differences are known. This guide covers DuckDB, Apache Spark, Trino, Apache Flink, Apache Doris, ClickHouse and StarRocks. The configuration and the results for ClickHouse and StarRocks come from tests on an earlier version; they were not tested again on this version (section 10).
 
@@ -113,7 +113,7 @@ Every engine can also read one specific version by giving the full path of a `v<
 - The catalog endpoint **does not hand out object-storage credentials**. Engines configure the read-only credential themselves.
 - The catalog endpoint is read-only and does not provide creating, dropping or altering tables.
 
-A token given to an external engine can also ingest and search on the write instance. To narrow the permissions, start a separate process in read-only catalog mode (`amberlog catalog`) with another token and the read-only credential. It provides only the catalog endpoint, can run at the same time as the write instance, and can also run alone after the write instance stops or is retired (section 7.2 of the [Installation and deployment guide](install.md)).
+Give an external engine a service token with the role `catalog_reader`: it can find tables, but it cannot ingest or search ([Access control and single sign-on](access-control.md)). To separate the engines from the write instance completely, start a process in read-only catalog mode (`amberlog catalog`) with another token and the read-only credential. It provides only the catalog endpoint, can run at the same time as the write instance, and can also run alone after the write instance stops or is retired (section 7.2 of the [Installation and deployment guide](install.md)).
 
 ## 4. Column names, quoting and reserved words
 

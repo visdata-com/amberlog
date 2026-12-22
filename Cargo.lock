@@ -95,7 +95,7 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
 name = "amberlog-common"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "amberlog-ingest"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "amberlog-common",
  "amberlog-storage",
@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "amberlog-query"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "amberlog-common",
  "amberlog-storage",
@@ -138,7 +138,7 @@ dependencies = [
 
 [[package]]
 name = "amberlog-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "amberlog-common",
  "amberlog-ingest",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "amberlog-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "amberlog-common",
  "amberlog-storage",

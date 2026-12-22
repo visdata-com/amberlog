@@ -2,11 +2,11 @@
 
 [中文](operations.zh-CN.md)
 
-> Applies to Amberlog 0.1.0.
+> Applies to Amberlog 0.2.0.
 
 This guide is for operators. It tells you how to check that Amberlog is healthy, which metrics and logs need alerts, what to do about a backlog, how to shut down and restart, how to export and verify audit evidence, and how to do a graceful retirement. Unless a section says otherwise, all commands and outputs in this guide were actually run in a test environment (MinIO, an S3-compatible store, on Linux).
 
-For configuration keys, see the [Configuration reference](configuration.md). For the HTTP interface, see the [API reference](api.md). In the examples, `$AMBERLOG` is the address of Amberlog and `$TOKEN` is the value of `auth.token`.
+For configuration keys, see the [Configuration reference](configuration.md). For the HTTP interface, see the [API reference](api.md). In the examples, `$AMBERLOG` is the address of Amberlog and `$TOKEN` is a token with the administrator role, for example the value of `auth.token`.
 
 ## 1. A few terms first
 
@@ -60,14 +60,14 @@ When in-process TLS is enabled, add `scheme: HTTPS`.
 
 ### 3.1 Scraping
 
-`GET /metrics` returns the Prometheus text format and requires the token. Prometheus scrape configuration:
+`GET /metrics` returns the Prometheus text format and requires a token with the metrics reader role ([Access control and single sign-on](access-control.md)). Prometheus scrape configuration:
 
 ```yaml
 scrape_configs:
   - job_name: amberlog
     metrics_path: /metrics
     authorization:
-      credentials_file: /etc/prometheus/amberlog-token   # the file contains the value of auth.token
+      credentials_file: /etc/prometheus/amberlog-token   # the file contains the token
     static_configs:
       - targets: ["amberlog.example.com:8800"]
 ```
@@ -109,12 +109,15 @@ The table gives the expressions in Prometheus syntax. Adjust the thresholds to y
 | Possible missed collection | `amberlog_reconciliation_windows{verdict="missing"} > 0` | In the last 24 hours, a minute window has a confirmed count lower than the sent count that the collector reported. A `reconciliation_missing` log event also appears. Query the system table `_reconciliation`; see [section 6.2 of the API reference](api.md#62-_reconciliation-reconciliation) |
 | Reporting stopped | `amberlog_reconciliation_windows{verdict="silent"} > 0` | A collection source stopped reporting sent counts. A `source_silent` log event also appears |
 | Alert notification failed | `increase(amberlog_alert_deliveries_total{result="abandoned"}[1h]) > 0` | An Amberlog alert rule fired, but the webhook could not be delivered. Check `delivery` and `last_http_status` in `_alert_evaluations` |
+| Access refused | `increase(amberlog_auth_denied_total[5m])` is higher than usual | `status="401"`: wrong or expired tokens. `status="403"`: tokens without the permission; each has an `access_denied` log event that names the token. A constant rate often comes from one program with an old token |
+| Authorization file not valid | `increase(amberlog_authz_reload_failures_total[5m]) > 0` | Amberlog still uses the last valid content. An `authz_reload_failed` log event also appears. Correct the file |
+| Identity platform not reachable | `increase(amberlog_oidc_fetch_failures_total[5m]) > 0` | People may not be able to log in. An `oidc_unavailable` log event also appears |
 
 The missed-collection check and the built-in alert rule `missed_collection` work only for sources that report sent counts with `basis` set to `timestamp` and send `X-Amberlog-Source` when they ingest. See [section 3 of the API reference](api.md#3-sent-count-reporting-_sent).
 
 ### 3.3 Alerts on logs
 
-The runtime log goes to stderr. When `log.format` is `json` (the default), each line is one JSON object. The 14 **stable events** have an `event` field. Their field names do not change, and `log.level` does not filter them. You can build alerts on `event` in your log system. The full list is in [section 8 of the Configuration reference](configuration.md#8-stable-log-events).
+The runtime log goes to stderr. When `log.format` is `json` (the default), each line is one JSON object. The 19 **stable events** have an `event` field. Their field names do not change, and `log.level` does not filter them. You can build alerts on `event` in your log system. The full list is in [section 8 of the Configuration reference](configuration.md#8-stable-log-events).
 
 Set alerts on at least these events:
 
@@ -127,7 +130,10 @@ Set alerts on at least these events:
 | `tls_reload_failed` | `error` | The certificate file was replaced with invalid content. The process still uses the old certificate |
 | `reconciliation_missing` | `warn` | The missed-collection check found a minute window where the two counts differ: the confirmed count is lower than the sent count that the collector reported |
 | `source_silent` | `warn` | A source stopped reporting |
-| `auth_disabled`, `plaintext_listen`, `object_store_plaintext`, `webhook_plaintext` | `warn` | Security notices at startup: authentication is off, the listener uses plaintext, object storage or the webhook uses plaintext |
+| `authz_reload_failed` | `error` | The authorization file was changed to invalid content. Amberlog still uses the last valid content |
+| `oidc_unavailable` | `warn` | Amberlog cannot reach the identity platform |
+| `access_denied` | `warn` | A valid token tried something that it has no permission for |
+| `auth_disabled`, `auth_token_short`, `plaintext_listen`, `object_store_plaintext`, `webhook_plaintext` | `warn` | Security notices at startup: authentication is off, `auth.token` is short, the listener uses plaintext, object storage or the webhook uses plaintext |
 
 When Amberlog answers a request with 5xx, it writes a log line with `level` `error`. The line contains the `x-request-id` of that response and the cause of the error. When a user reports an error, ask for the `x-request-id` from the response headers and use it to search the log.
 
@@ -528,4 +534,4 @@ After retirement, any change to the cold-tier tables (including deleting expired
 
 This section lists only the behavior that you can meet during operations. For all known limitations of this version, see [Known limitations and roadmap](known-limitations.md).
 
-- **When the directory of local disk storage disappears while the process runs, `/readyz` does not report not ready.** With `file://` storage, if the storage directory is moved away or its volume is unmounted while the process runs, Amberlog creates the directory again and `/readyz` still returns 200. After that, commits fail and queries return 500. Use the `amberlog_manifest_commits_total{result="failed"}` alert (section 3.2) to detect this case, and protect the storage volume with a mount check. This will be fixed in the next stage (section 7.1 of [Known limitations and roadmap](known-limitations.md)). S3 storage is not affected.
+- **When the directory of local disk storage disappears while the process runs, `/readyz` returns 503.** With `file://` storage, this happens when the storage directory is moved away or its volume is unmounted. Amberlog does not create the directory again. Searches return 503. Ingestion continues, but the records stay in the WAL and cannot be committed. When the directory is back, Amberlog continues by itself. Protect the storage volume with a mount check. S3 storage is not affected.

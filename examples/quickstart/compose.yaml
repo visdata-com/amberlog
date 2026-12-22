@@ -70,9 +70,9 @@ services:
 
   amberlog:
     # 默认取最新的正式版镜像。要用指定版本或自己构建的镜像时，设环境变量 QUICKSTART_IMAGE，
-    # 如 QUICKSTART_IMAGE=ghcr.io/visdata-com/amberlog:0.1.0。
+    # 如 QUICKSTART_IMAGE=ghcr.io/visdata-com/amberlog:0.2.0。
     # Uses the latest release image by default. To use a specific version or your own build, set QUICKSTART_IMAGE,
-    # e.g. QUICKSTART_IMAGE=ghcr.io/visdata-com/amberlog:0.1.0.
+    # e.g. QUICKSTART_IMAGE=ghcr.io/visdata-com/amberlog:0.2.0.
     image: ${QUICKSTART_IMAGE:-ghcr.io/visdata-com/amberlog:latest}
     depends_on:
       setup:

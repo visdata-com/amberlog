@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-> 适用于 Amberlog 0.1.0。
+> 适用于 Amberlog 0.2.0。
 
 本目录用 Docker Compose 在你的电脑上起一套试用环境，演示三件事：
 
@@ -59,7 +59,7 @@ docker compose up -d --wait
 要用指定版本的 Amberlog 镜像时，设环境变量 `QUICKSTART_IMAGE`：
 
 ```sh
-QUICKSTART_IMAGE=ghcr.io/visdata-com/amberlog:0.1.0 docker compose up -d --wait
+QUICKSTART_IMAGE=ghcr.io/visdata-com/amberlog:0.2.0 docker compose up -d --wait
 ```
 
 ## 4. 演示

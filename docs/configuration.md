@@ -2,7 +2,7 @@
 
 [中文](configuration.zh-CN.md)
 
-> Applies to Amberlog 0.1.0.
+> Applies to Amberlog 0.2.0.
 
 This document lists all Amberlog configuration keys: what each one means, its default value, its range and its environment variable name. The environment variable names, ranges, required keys and exit codes in this document were all tested on Linux.
 
@@ -14,7 +14,7 @@ Amberlog takes configuration from three sources, from highest to lowest priority
 2. **Configuration file**: TOML format, given with `--config <path>`. Without `--config`, Amberlog reads no configuration file.
 3. **Built-in defaults**.
 
-Amberlog reads configuration only at startup. After you change the configuration, restart the process to apply the change. Exception: the contents of the certificate and private-key files for inbound TLS are read again automatically (see [`server.tls.cert_file`](#server)).
+Amberlog reads configuration only at startup. After you change the configuration, restart the process to apply the change. Exceptions: Amberlog reads the certificate and private-key files for inbound TLS (see [`server.tls.cert_file`](#server)) and the authorization file (see [`auth.authz_file`](#auth)) again automatically.
 
 ### 1.1 Configuration keys and environment variable names
 
@@ -78,8 +78,8 @@ When a value is invalid (wrong type, format or range), the process exits with ex
 
 | Subcommand | Required configuration keys |
 |---|---|
-| `amberlog serve` | `object_store.url`, `wal.dir`; also `auth.token` when `auth.enabled` is true (the default); also `object_store.s3.conditional_put` when `object_store.url` is `s3://` |
-| `amberlog catalog` | `object_store.url`; also `auth.token` when `auth.enabled` is true |
+| `amberlog serve` | `object_store.url`, `wal.dir`; also at least one of `auth.token` and `auth.authz_file` when `auth.enabled` is true (the default); also `object_store.s3.conditional_put` when `object_store.url` is `s3://` |
+| `amberlog catalog` | `object_store.url`; also at least one of `auth.token` and `auth.authz_file` when `auth.enabled` is true |
 | `amberlog retire` | `object_store.url`, `wal.dir`; also `object_store.s3.conditional_put` when `object_store.url` is `s3://` |
 | `amberlog evidence export`, `amberlog evidence verify` | `object_store.url` |
 
@@ -120,6 +120,11 @@ The "Range" column gives the allowed values. A value out of range is treated as 
 - Accepted private keys: RSA without a passphrase (2048, 3072 or 4096 bits, PKCS#8 or PKCS#1 encoding), ECDSA (P-256, P-384, PKCS#8 or SEC1 encoding), Ed25519 (PKCS#8 encoding). The private key must match the first certificate in the certificate file.
 - When a file does not exist, cannot be read or has invalid contents, or when the private key does not match the certificate, the process exits with exit code 2.
 - You can replace the contents of the two files while the process runs, without a restart: the process reads the two files at intervals of no more than 60 seconds. After the contents change to a new valid certificate and private key, new connections use the new certificate within 120 seconds at most. Connections that already exist are not affected. When the new contents are invalid, the process continues to use the old certificate and writes one `tls_reload_failed` error log line.
+
+**Connections** (`serve` and `catalog`, fixed, cannot be configured):
+
+- Amberlog closes a connection when it does not receive the complete request header within 30 seconds after the connection was made or after the previous response. This also closes connections that are idle for 30 seconds.
+- Amberlog accepts HTTP/1.1 and HTTP/1.0. It does not accept HTTP/2.
 
 ### storage
 
@@ -167,10 +172,19 @@ The "Range" column gives the allowed values. A value out of range is treated as 
 
 | Configuration key | Environment variable | Default | Range | Description |
 |---|---|---|---|---|
-| `auth.enabled` | `AMBERLOG_AUTH__ENABLED` | `true` | Boolean | When false, authentication is off: no endpoint requires a token, `auth.token` is no longer required, and Amberlog writes one `auth_disabled` warning log line at startup |
-| `auth.token` | `AMBERLOG_AUTH__TOKEN` | None (required for `serve` and `catalog` when authentication is on) | Only `A`–`Z`, `a`–`z`, `0`–`9` and `.` `_` `~` `+` `/` `-`, optionally followed by one or more `=` at the end (the `b64token` of RFC 6750). An empty string is treated as not configured | Access token. Clients send `Authorization: Bearer <token>` in the request header. Requests under `/api/`, `/metrics` and `/iceberg/` require the token; `/healthz` and `/readyz` do not |
+| `auth.enabled` | `AMBERLOG_AUTH__ENABLED` | `true` | Boolean | When false, authentication is off: no endpoint requires a token, there is no authorization, `auth.token` and `auth.authz_file` are no longer required, and Amberlog writes one `auth_disabled` warning log line at startup |
+| `auth.token` | `AMBERLOG_AUTH__TOKEN` | None | Only `A`–`Z`, `a`–`z`, `0`–`9` and `.` `_` `~` `+` `/` `-`, optionally followed by one or more `=` at the end (the `b64token` of RFC 6750). An empty string is treated as not configured | Token of an administrator: it can access all endpoints and all datasets. Clients send `Authorization: Bearer <token>` in the request header. Requests under `/api/`, `/metrics` and `/iceberg/` require a token; `/healthz` and `/readyz` do not. When it is shorter than 32 characters, Amberlog starts and writes one `auth_token_short` warning log line |
+| `auth.authz_file` | `AMBERLOG_AUTH__AUTHZ_FILE` | None | File path. An empty string is treated as not configured | Authorization file: service tokens, and the mapping from identity-platform groups to roles. For the format, see [Access control and single sign-on](access-control.md). When the file does not exist, cannot be read or is not valid at startup, the process exits with exit code 2. Amberlog reads it again every 60 seconds while it runs |
+| `auth.oidc.issuer` | `AMBERLOG_AUTH__OIDC__ISSUER` | None | Absolute URL that starts with `https://` | Issuer of the OIDC identity platform. When it is configured, Amberlog also accepts the access tokens of this platform |
+| `auth.oidc.audience` | `AMBERLOG_AUTH__OIDC__AUDIENCE` | None (required with `auth.oidc.issuer`) | String | The value that the `aud` claim of an access token must contain |
+| `auth.oidc.subject_claim` | `AMBERLOG_AUTH__OIDC__SUBJECT_CLAIM` | `sub` | Non-empty string | Name of the claim that identifies the user |
+| `auth.oidc.groups_claim` | `AMBERLOG_AUTH__OIDC__GROUPS_CLAIM` | `groups` | Non-empty string | Name of the claim that lists the groups |
+| `auth.oidc.ca_file` | `AMBERLOG_AUTH__OIDC__CA_FILE` | None | File path. An empty string is treated as not configured | CA certificates (PEM) that Amberlog also trusts, in addition to the system root certificates, when it connects to the identity platform |
+| `auth.oidc.client_id` | `AMBERLOG_AUTH__OIDC__CLIENT_ID` | None | String. Configure it together with `client_secret` | Client ID for login in the search UI |
+| `auth.oidc.client_secret` | `AMBERLOG_AUTH__OIDC__CLIENT_SECRET` | None | String | Client secret for login in the search UI |
+| `auth.oidc.scope` | `AMBERLOG_AUTH__OIDC__SCOPE` | `openid` | Non-empty string | Scope that the login in the search UI requests |
 
-You can generate a token like this:
+You can generate a value for `auth.token` like this (for service tokens, use `amberlog token new`):
 
 ```sh
 openssl rand -hex 32
@@ -203,6 +217,7 @@ openssl rand -hex 32
 |---|---|---|---|---|
 | `log.level` | `AMBERLOG_LOG__LEVEL` | `info` | `error`, `warn`, `info`, `debug`, `trace` (lowercase only) | Level of the runtime log. This level does not filter [stable events](#8-stable-log-events) |
 | `log.format` | `AMBERLOG_LOG__FORMAT` | `json` | `json` or `text` | The runtime log goes to stderr. With `json`, each line is one JSON object with `ts` (RFC 3339 UTC), `level` and `msg`. The line format of `text` can change between versions; use `json` when you build alerts on the log or parse it |
+| `log.access` | `AMBERLOG_LOG__ACCESS` | `reads` | `none`, `reads` or `all` (lowercase only) | For which endpoints Amberlog writes the `access` event: `reads` for search, field lists and the catalog; `all` also for ingestion and `/metrics`. `access_denied` is always written |
 
 ### lifecycle and compaction
 
@@ -213,7 +228,7 @@ Amberlog puts the records of each dataset into hour buckets by `_timestamp`, one
 | `lifecycle.seal_grace` | `AMBERLOG_LIFECYCLE__SEAL_GRACE` | `10m` | Duration, greater than 0 | How long after the end of an hour bucket it is sealed. After the seal, small files of similar size in the hour bucket are compacted |
 | `lifecycle.lake_watermark` | `AMBERLOG_LIFECYCLE__LAKE_WATERMARK` | `72h` | Duration, greater than 0, and greater than `lifecycle.seal_grace` | How long after the end of an hour bucket it enters the lake. After lake entry, the data is held in Iceberg tables that external engines can read directly |
 | `lifecycle.lake_alert_after` | `AMBERLOG_LIFECYCLE__LAKE_ALERT_AFTER` | `24h` | Duration, greater than 0 | When the lake-entry backlog time of a dataset changes from not more than this value to more than it, Amberlog writes one `lake_backlog_high` warning log line |
-| `compaction.target_file_bytes` | `AMBERLOG_COMPACTION__TARGET_FILE_BYTES` | `134217728` (128 MiB) | Integer, not less than 1 | Target file size. Seal compaction compacts only files smaller than half of it. Cold compaction compacts files smaller than it; of these, files written by an earlier cold compaction must be smaller than half of it. Each file that lake entry and compaction write is not larger than it (except files that contain only one record) |
+| `compaction.target_file_bytes` | `AMBERLOG_COMPACTION__TARGET_FILE_BYTES` | `134217728` (128 MiB) | Integer, not less than 1 | Target file size. Seal compaction and cold compaction compact only files smaller than half of it. Each file that lake entry and compaction write is not larger than it (except files that contain only one record) |
 | `cold_compaction.check_interval` | `AMBERLOG_COLD_COMPACTION__CHECK_INTERVAL` | `24h` | Duration, greater than 0 | Check interval of cold compaction. Cold compaction compacts the small files in a day partition into large files |
 
 ### Hot-tier inspection and snapshot retention
@@ -304,13 +319,17 @@ The combinations below cause exit code 2, and stderr names the keys involved:
 | `object_store.s3.access_key_id` and `object_store.s3.secret_access_key` are configured together | Names the one that is not configured |
 | When `object_store.s3.sse_kms_key_id` is configured, `object_store.s3.server_side_encryption` is `sse_kms` | Names both keys |
 | When `alerts.missed_collection.enabled` is true, `alerts.missed_collection.webhook_url` is configured | Names `alerts.missed_collection` |
+| When `auth.oidc.issuer` is configured, `auth.oidc.audience` is configured | Names `auth.oidc.audience` |
+| When `auth.oidc.issuer` is configured and authentication is on, `auth.authz_file` is configured (`serve` and `catalog`) | Names both keys |
+| `auth.oidc.client_id` and `auth.oidc.client_secret` are configured together | Names the one that is not configured |
+| When `auth.oidc.client_id` or `auth.oidc.client_secret` is configured, `auth.oidc.issuer` is configured | Names `auth.oidc.issuer` |
 
 ## 6. Configuration keys in effect for each mode
 
 | Subcommand | Configuration keys in effect |
 |---|---|
 | `amberlog serve` | All |
-| `amberlog catalog` (read-only catalog mode) | `server.http_addr`, `server.shutdown_timeout`, `server.tls.cert_file`, `server.tls.key_file`, `server.behind_tls_proxy`, `storage.prefix`, `object_store.url`, `object_store.s3.endpoint`, `object_store.s3.region`, `object_store.s3.access_key_id`, `object_store.s3.secret_access_key`, `object_store.s3.force_path_style`, `object_store.s3.ca_file`, `auth.enabled`, `auth.token`, `log.level`, `log.format` |
+| `amberlog catalog` (read-only catalog mode) | `server.http_addr`, `server.shutdown_timeout`, `server.tls.cert_file`, `server.tls.key_file`, `server.behind_tls_proxy`, `storage.prefix`, `object_store.url`, `object_store.s3.endpoint`, `object_store.s3.region`, `object_store.s3.access_key_id`, `object_store.s3.secret_access_key`, `object_store.s3.force_path_style`, `object_store.s3.ca_file`, `auth.enabled`, `auth.token`, `auth.authz_file`, `auth.oidc.issuer`, `auth.oidc.audience`, `auth.oidc.subject_claim`, `auth.oidc.groups_claim`, `auth.oidc.ca_file`, `log.level`, `log.format`, `log.access` |
 | `amberlog retire` | `storage.prefix`, `storage.commit_max_retries`, `storage.delete_delay`, `object_store.url`, all `object_store.s3.*` keys, `wal.dir`, `ingest.max_columns`, `flush.max_records`, `ingest.max_backlog_memory_bytes`, `compaction.target_file_bytes`, `index_hints`, `retention.period` (only written into the retirement record; expiry deletion does not run), `log.level`, `log.format` |
 | `amberlog evidence export`, `amberlog evidence verify` | `storage.prefix`, `object_store.url`, the `object_store.s3.*` keys except the two server-side encryption keys, `log.level`, `log.format`. They do not create, read or write `wal.dir` |
 
@@ -335,12 +354,13 @@ When one of these 13 variables has an invalid value, the process exits with exit
 
 ## 8. Stable log events
 
-The log lines of the 14 events below have the field `event`, whose value is the event name. Fields of these lines are only added, never removed or renamed, and `log.level` does not filter these lines. You can use them to build alerts. The text of other log lines can change between versions.
+The log lines of the 19 events below have the field `event`, whose value is the event name. Fields of these lines are only added, never removed or renamed, and `log.level` does not filter these lines. You can use them to build alerts. The text of other log lines can change between versions.
 
 | Event | `level` | When it is written | Other fields |
 |---|---|---|---|
 | `starting` | `info` | The first log line after the configuration passes validation. It is not written when the configuration has an error (exit code 2) | `version` |
-| `auth_disabled` | `warn` | `auth.enabled` is false; written after `starting` and before `ready` | |
+| `auth_disabled` | `warn` | `auth.enabled` is false; written after `starting` and before `ready` | `authz_file_ignored` (boolean: whether `auth.authz_file` is configured) |
+| `auth_token_short` | `warn` | `auth.token` is shorter than 32 characters; written after `starting` and before `ready` | `length`, `min_length` (always 32) |
 | `plaintext_listen` | `warn` | Amberlog listens in plaintext on a non-loopback address (see the rules for plaintext listening) | `http_addr` |
 | `object_store_plaintext` | `warn` | `object_store.s3.endpoint` starts with `http://` | `endpoint` (with user name, password and query string removed) |
 | `webhook_plaintext` | `warn` | Once for each enabled rule whose `webhook_url` is `http://` | `rule`, `url` (with the query string removed) |
@@ -353,6 +373,10 @@ The log lines of the 14 events below have the field `event`, whose value is the 
 | `tls_reload_failed` | `error` | The certificate reload reads invalid contents; written only once for the same invalid contents | `cert_file`, `key_file` |
 | `reconciliation_missing` | `warn` | The missed-collection check gives a window the verdict `missing`: the two counts differ, and the confirmed count is the lower one | `dataset`, `window_start`, `sources`, `missing` |
 | `source_silent` | `warn` | The missed-collection check finds that a source has stopped reporting | `dataset`, `source`, `last_window_start` |
+| `access` | `info` | A request was answered and `log.access` includes its endpoint | `principal`, `principal_name`, `roles`, `endpoint`, `method`, `dataset`, `status`, `request_id` |
+| `access_denied` | `warn` | A request was answered with 403 | Same as `access` |
+| `authz_reload_failed` | `error` | The authorization file has invalid contents, or cannot be read, while Amberlog runs; written only once for the same invalid contents | `authz_file` |
+| `oidc_unavailable` | `warn` | The discovery document or the public keys of the identity platform cannot be read; written only for the first of several failures in a row | `issuer`, `url` |
 
 When `log.format` is `text`, these events are also written, but the line format can change between versions.
 
@@ -362,7 +386,7 @@ When `log.format` is `text`, these events are also written, but the line format 
 |---|---|
 | 0 | Normal exit (including `--version`) |
 | 1 | Other startup failure |
-| 2 | Command-line usage error; the configuration file does not exist, cannot be read or is not valid TOML; configuration error (a required key is missing, an unknown key, an invalid value, a constraint between configuration keys, an invalid TLS certificate or CA file, an invalid alert rule or index hint); the object storage does not support conditional writes; the storage prefix has already been retired (`serve`) |
+| 2 | Command-line usage error; the configuration file does not exist, cannot be read or is not valid TOML; configuration error (a required key is missing, an unknown key, an invalid value, a constraint between configuration keys, an invalid TLS certificate or CA file, an invalid authorization file, an invalid alert rule or index hint); the object storage does not support conditional writes; the storage prefix has already been retired (`serve`) |
 | 3 | `wal.dir` cannot be created or cannot be written to; object storage cannot be accessed; reading the WAL or existing data failed; an S3 credential environment variable has an invalid value |
 | 4 | Amberlog cannot listen on `server.http_addr` |
 | 5, 6 | Only for the offline subcommands: 5 means the command finished but found problems, 6 means the command did not finish. For the meaning in each subcommand, see sections 6.2, 6.3 and 7.2 of the [Operations guide](operations.md) |
@@ -377,10 +401,12 @@ amberlog catalog [--config <path>]
 amberlog retire [--config <path>]
 amberlog evidence export [--config <path>] --dataset <org>/<stream> [--from <t>] [--to <t>] --output <path>
 amberlog evidence verify [--config <path>] --evidence <path> [--previous <path>] [--retention <duration>]
+amberlog token new
 amberlog --version
 ```
 
 - `--config=<path>` and `--config <path>` are equivalent. When `--config` appears more than once or has no path, it is treated as a usage error.
+- `amberlog token new` generates a service token and writes two lines: the token and its hash. It takes no arguments and reads no configuration. See [Access control and single sign-on](access-control.md).
 - `amberlog --version` writes one line: `amberlog <version> (<commit>)`.
 - When there is no subcommand, or the subcommand or an argument is unknown, the process writes the usage to stderr and exits with exit code 2.
 - You can configure Amberlog only with the configuration file and environment variables. There are no command-line arguments for the individual configuration keys.

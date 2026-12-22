@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-> 适用于 Amberlog 0.1.0。
+> 适用于 Amberlog 0.2.0。
 
 本目录给出两种常见日志采集器接入 Amberlog 的配置：
 
@@ -26,7 +26,7 @@
 3. **日志路径。** 把 `/var/log/app/*.log` 换成你的日志文件。
 4. **CA 证书。** Amberlog 用自签证书或内部 CA 签发的证书时，把 CA 证书放到配置里写的路径（Vector：`/etc/vector/amberlog-ca.crt`；Fluent Bit：`/fluent-bit/etc/amberlog-ca.crt`）。自签证书的 CA 证书就是服务端证书本身。证书的主题备用名称（SAN）要包含采集器连接时用的主机名或 IP 地址。使用公共 CA 签发的证书时，删掉这一项。
 5. **两个环境变量。** 启动采集器前设置：
-   - `INGEST_TOKEN`：Amberlog 的访问令牌，即配置项 `auth.token` 的值。
+   - `INGEST_TOKEN`：Amberlog 的访问令牌。用 `writer` 角色的服务令牌（[访问控制与单点登录](../../docs/access-control.zh-CN.md)）；试用时可以用 `auth.token` 的值。
    - `SOURCE_ID`：这台机器的来源标识，例如 `web-1`。
 
 **环境变量不要以 `AMBERLOG_` 开头。** Amberlog 把 `AMBERLOG_` 开头的环境变量当作自己的配置项。在同一个环境里启动 Amberlog 时，它不认识这类变量，会以退出码 2 拒绝启动。
@@ -85,7 +85,8 @@ curl --cacert /path/to/amberlog-ca.crt -H "Authorization: Bearer $INGEST_TOKEN" 
 |---|---|---|
 | HTTP 200 | 这一批已受理。成功的记录已经落盘 | 继续发下一批 |
 | HTTP 400 | 这一批整体不合格：例如不是合法 JSON、来源标识不合规、全部记录都被拒收 | 实测：Vector 和 Fluent Bit 都不重试，丢弃这一批，在自己的日志里记错误 |
-| HTTP 401 | 令牌不对 | 检查 `INGEST_TOKEN` |
+| HTTP 401 | 令牌不对或已过期 | 检查 `INGEST_TOKEN` |
+| HTTP 403 | 令牌没有写入这个数据集的权限，或不能用这个来源标识 | 检查授权文件里这个令牌的范围与 `sources` |
 | HTTP 413 | 请求体太大 | 调小批次 |
 | HTTP 503 | Amberlog 暂时不可用 | 实测：Vector 和 Fluent Bit 都按退避间隔重试整批。Vector 缺省不限重试次数，两次之间最长等 30 秒（`retry_max_duration_secs` 的缺省值），直到成功。Fluent Bit 最多重试 `retry_limit` 次，用尽后丢弃这一批，在自己的日志里记错误；示例配置是 10 次，按它的退避算法推算，10 次用完约需 1 分钟到 2 小时（推算，没有实测） |
 | 连接失败 | Amberlog 没有在运行，或网络不通 | 实测：同 503 |

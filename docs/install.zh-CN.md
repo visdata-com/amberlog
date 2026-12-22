@@ -2,7 +2,7 @@
 
 [English](install.md)
 
-> 适用于 Amberlog 0.1.0。
+> 适用于 Amberlog 0.2.0。
 
 本文写给要在自己的环境里部署 Amberlog 的人：怎样安装，怎样接对象存储，怎样给外部引擎发只读凭据，怎样配 TLS 与反向代理，内存怎样估。文中的命令都在测试环境里实际运行过（Linux，S3 兼容存储 MinIO），没有实测的地方逐处写明。
 
@@ -38,7 +38,7 @@
 
 ## 4. 用二进制安装
 
-下面以 0.1.0 版、x86_64 为例。aarch64 把文件名里的 `x86_64` 换成 `aarch64`。命令要用 root 执行。
+下面以 0.2.0 版、x86_64 为例。aarch64 把文件名里的 `x86_64` 换成 `aarch64`。命令要用 root 执行。
 
 测试中，校验、解包、配置文件与启动检查都实际做过，用普通用户和同样的配置文件运行；建用户（`useradd`）与 `systemctl` 两步没有执行。
 
@@ -47,7 +47,7 @@
 1. 从 GitHub Release 页面下载安装包和校验和文件：
 
    ```sh
-   VERSION=0.1.0
+   VERSION=0.2.0
    BASE=https://github.com/visdata-com/amberlog/releases/download/v$VERSION
    curl -LO "$BASE/amberlog-$VERSION-x86_64-unknown-linux-gnu.tar.gz"
    curl -LO "$BASE/SHA256SUMS"
@@ -60,7 +60,7 @@
    ```
 
    ```text
-   amberlog-0.1.0-x86_64-unknown-linux-gnu.tar.gz: OK
+   amberlog-0.2.0-x86_64-unknown-linux-gnu.tar.gz: OK
    ```
 
 3. 解包。包里有 `amberlog` 可执行文件，以及 `README.md`、`README.zh-CN.md`、`LICENSE`、`NOTICE`、`THIRD-PARTY-NOTICES.txt`、`CHANGELOG.md`：
@@ -93,13 +93,15 @@
 
 ### 4.3 生成令牌
 
-令牌是访问 Amberlog 的唯一凭据，持有它的人能读写全部数据。用随机生成的长值，不要用示例里的值：
+这个令牌（`auth.token`）是管理员的令牌，持有它的人能读写全部数据。用随机生成的长值，不要用示例里的值：
 
 ```sh
 openssl rand -hex 32
 ```
 
 令牌写进配置文件，文件只让运行用户读得到（第 4.4 节）。不要放在命令行参数里，也尽量不用环境变量：同一用户的其他进程能看到环境变量，容器里 `docker inspect` 也能看到。换令牌要重启进程。
+
+不要把这个令牌交给采集器、Prometheus 或外部引擎。给它们各生成一个权限受限的服务令牌，见 [访问控制与单点登录](access-control.zh-CN.md)。
 
 ### 4.4 写配置文件
 
@@ -211,9 +213,9 @@ WantedBy=multi-user.target
    要看到这几行（输出示例，节选，每行只留了部分字段；systemd 下的启动没有实测过）：
 
    ```text
-   {"level":"info","msg":"starting amberlog","event":"starting","version":"0.1.0"}
+   {"level":"info","msg":"starting amberlog","event":"starting","version":"0.2.0"}
    {"level":"info","msg":"open file limit is 65536","soft":65536,"hard":65536}
-   {"level":"info","msg":"amberlog is ready","event":"ready","version":"0.1.0","http_addr":"0.0.0.0:8800","object_store":"s3://logs","mode":"serve","tls":true}
+   {"level":"info","msg":"amberlog is ready","event":"ready","version":"0.2.0","http_addr":"0.0.0.0:8800","object_store":"s3://logs","mode":"serve","tls":true}
    ```
 
    - `open file limit is` 的值不低于 65536。
@@ -302,7 +304,7 @@ ghcr.io/visdata-com/amberlog:<版本>
      --stop-timeout 60 \
      -v /etc/amberlog:/etc/amberlog:ro \
      -v amberlog-wal:/var/lib/amberlog \
-     ghcr.io/visdata-com/amberlog:0.1.0 \
+     ghcr.io/visdata-com/amberlog:0.2.0 \
      serve --config /etc/amberlog/amberlog.toml
    ```
 
@@ -440,7 +442,7 @@ Ceph RGW 按 S3 兼容的写法支持，还没有实测。启动时的条件写�
 - 本地磁盘用于试用与单机部署。单机是指用到这个目录的进程都在本节点上：写入实例、只读子命令（`amberlog catalog`、`amberlog evidence export`、`amberlog evidence verify`）与读冷层表的外部引擎。生产部署推荐用 `s3://`。
 - 目录必须在本节点的本地文件系统上，或在挂载到本节点的块设备卷（例如云盘）上。目录在网络文件系统（例如 NFS）上时，不在 Amberlog 对 `file://` 所作保证的范围之内。Amberlog 不检查文件系统的类型，这一点由部署方保证。
 - 让 `object_store.url` 指向卷里的一个子目录，不要直接指向挂载点，并在首次部署时建出这个子目录。例如把卷挂在 `/var/lib/amberlog`，配置写 `/var/lib/amberlog/data`。这样某次启动时卷没有挂上，子目录就不存在，Amberlog 以退出码 3 退出，而不会把数据写进本机磁盘。
-- 存储目录在运行中被移走或所在的卷被卸载时，`/readyz` 不报未就绪（[运维指南](operations.zh-CN.md) 第 8 节）。
+- 存储目录在运行中被移走或所在的卷被卸载时，`/readyz` 回 503（[运维指南](operations.zh-CN.md) 第 8 节）。
 
 ## 7. 外部引擎的只读凭据
 
@@ -478,7 +480,7 @@ mc admin policy attach myminio lake-reader --user lake-reader
 
 ### 7.2 只读目录模式
 
-交给外部引擎的令牌，在写入实例上同样能写入、能检索。要缩小权限，单独起一个只读目录模式的进程，给它另一个令牌与第 7.1 节的只读凭据：
+写入实例本身也提供目录。给外部引擎一个 `catalog_reader` 角色的服务令牌就够：它能找到表，不能写入，也不能检索（[访问控制与单点登录](access-control.zh-CN.md)）。要把外部引擎与写入实例完全分开，或在没有写入实例运行时提供目录，就单独起一个只读目录模式的进程，给它另一个令牌与第 7.1 节的只读凭据：
 
 1. 写 `/etc/amberlog/catalog.toml`：
 
@@ -553,7 +555,7 @@ mc admin policy attach myminio lake-reader --user lake-reader
 
 ### 8.3 反向代理
 
-直接面向更大的网络时，前面放反向代理。现在的版本里，连接时限、连接数、请求速率与安全响应头都要由它负责（[已知限制与路线图](known-limitations.zh-CN.md) 第 2.2 节）。
+直接面向更大的网络时，前面放反向代理。连接数、请求速率、认证失败的次数与请求体的接收时限要由它负责（[已知限制与路线图](known-limitations.zh-CN.md) 第 2.2 节）。
 
 Amberlog 与代理在同一台机器上时，Amberlog 只监听回环地址，不需要明文声明。不在同一台机器上时，Amberlog 监听内网地址并写明文声明；这一段仍是明文，客户端也不能绕过代理直连 Amberlog。
 
@@ -581,9 +583,6 @@ server {
     limit_conn amberlog_conn 100;
     limit_req  zone=amberlog_req burst=200 nodelay;
 
-    add_header X-Content-Type-Options nosniff always;
-    add_header X-Frame-Options DENY always;
-    add_header Referrer-Policy no-referrer always;
     add_header Strict-Transport-Security "max-age=31536000" always;
 
     location / {
@@ -596,11 +595,15 @@ server {
 }
 ```
 
-- `Authorization` 请求头要原样转发。nginx 默认就转发。
+- `Authorization` 请求头要原样转发。nginx 默认就转发。不要另加一个：带两个的请求回 401。
+- 代理到 Amberlog 的一段用 HTTP/1.1。Amberlog 不受理 HTTP/2。
+- Amberlog 会关闭空闲满 30 秒的连接。例子里每个请求新建连接，不会因此出错。要让 nginx 复用连接（`upstream` 块里的 `keepalive`）时，把那里的 `keepalive_timeout` 设得短于 30 秒。
+- `X-Content-Type-Options`、`Cache-Control`，以及 `/ui` 的 `X-Frame-Options`、`Content-Security-Policy`、`Referrer-Policy` 由 Amberlog 自己加。代理只加 `Strict-Transport-Security`。
+- 要经身份平台登录时，把 Amberlog 放在根路径上，不要放在子路径下。
 - 访问日志里不要记 `Authorization` 请求头。nginx 默认的日志格式不记。
 - 速率与连接数的取值只是例子。采集器多、经同一个出口地址发来时，要放宽。
 
-实测（nginx 1.31.2，监听 8443）：经代理就绪、写入、检索与 `/ui` 都正常；四个安全响应头都在应答里；不带令牌回 401；34 MB 的请求体由代理回 413；访问日志里没有 `Authorization`。
+实测（nginx 1.31.2，0.2.0 发布前的构建）：经代理就绪、写入、检索与 `/ui` 都正常；`/ui` 的应答里有 Amberlog 加的安全响应头与 nginx 加的 `Strict-Transport-Security`，各只有一份；不带令牌回 401；34 MB 的请求体由代理回 413；空闲 32 秒后再发请求正常；访问日志里没有 `Authorization`。
 
 ### 8.4 要设告警的日志事件
 
@@ -609,6 +612,7 @@ server {
 | 事件 | 含义 |
 |---|---|
 | `auth_disabled` | 关闭了认证（`auth.enabled = false`），任何人都能访问。只用于本机开发 |
+| `auth_token_short` | `auth.token` 短于 32 个字符 |
 | `plaintext_listen` | 在非回环地址上以明文监听 |
 | `object_store_plaintext` | 对象存储端点是 `http://` |
 | `tls_reload_failed` | 替换后的证书或私钥无效，仍在用旧证书 |
@@ -633,10 +637,10 @@ server {
 | 摄取积压 | 不超过 `ingest.max_backlog_memory_bytes`，默认 256 MiB |
 | 检索 | `query.max_concurrency`（默认 4）× 单个查询的峰值。实测一个 160 小时范围的全文检索约 1 GB，默认配置约留 4 GB |
 | 封口合并 | 没有单独实测。参考：每秒 2 万条、4 个数据集的实测中，整个进程的匿名常驻内存最高约 740 MiB，出现在第一个小时桶封口时（[已知限制与路线图](known-limitations.zh-CN.md) 第 4.3 节） |
-| 入湖 | 单个数据集一个小时原始数据的约 2.4 倍 |
-| 冷层合并 | 单个数据集一天原始数据的约 2.4 倍（按入湖的倍数推算）。这一项最大 |
+| 入湖 | 单个数据集一个小时原始数据的约 2.4 倍。只有这一项随数据量增长 |
+| 冷层合并 | 不超过 12 × `compaction.target_file_bytes` + 384 MiB，默认配置下约 1.9 GiB（[已知限制与路线图](known-limitations.zh-CN.md) 第 4.2 节） |
 
-进程内存上限为 40 GB 时，单个数据集每天的原始数据约 15 GB 是上限（推算）。可用的内存越少，上限越低，约为「冷层合并可用的内存 ÷ 2.4」。
+单个数据集在最忙的一个小时里，原始数据的上限约为「入湖可用的内存 ÷ 2.4」（推算）。例如入湖可用 12 GB 时，一个小时约 5 GB。
 
 - 「原始数据」指采集器发来的 JSON 记录的字节数。
 - 热层巡检的缓存随运行时长增长，要另留余量，并按天监控（[已知限制与路线图](known-limitations.zh-CN.md) 第 4.3 节）。
@@ -660,13 +664,13 @@ server {
 
 ## 10. 上线前检查
 
-- [ ] 令牌是随机生成的长值，只写在权限为 `0640` 或 `0600` 的配置文件里。
+- [ ] `auth.token` 是随机生成的长值，或没有配置；采集器、Prometheus 与外部引擎各有自己的服务令牌；令牌只写在权限为 `0640` 或 `0600` 的配置文件里。
 - [ ] 用进程内 TLS，或放在终止 TLS 的反向代理后面；启动日志里没有意外的 `plaintext_listen`。
-- [ ] 直接面向更大的网络时，反向代理负责连接时限、速率限制与安全响应头。
+- [ ] 直接面向更大的网络时，反向代理限制连接数、请求速率与请求体的接收时间。
 - [ ] 对象存储端点用 `https://`；日志里没有 `object_store_plaintext`。
 - [ ] Amberlog 的凭据只授权它自己的前缀；桶开了版本控制，并配了清理非当前版本的生命周期规则。
 - [ ] 外部引擎用只读凭据，只授权 `_iceberg/` 前缀；需要时另起只读目录模式。
 - [ ] WAL 在可靠的本地磁盘上。
 - [ ] `open file limit is` 不低于 65536。
 - [ ] 内存按第 9 节估过，设了进程内存上限，并按天监控常驻内存。
-- [ ] 按 [运维指南](operations.zh-CN.md) 第 3 节设好告警，包括第 8.4 节的四个事件。
+- [ ] 按 [运维指南](operations.zh-CN.md) 第 3 节设好告警，包括第 8.4 节的事件。

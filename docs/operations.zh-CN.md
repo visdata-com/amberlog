@@ -2,11 +2,11 @@
 
 [English](operations.md)
 
-> 适用于 Amberlog 0.1.0。
+> 适用于 Amberlog 0.2.0。
 
 本文写给运维人员：怎样看 Amberlog 是否正常、哪些指标和日志要设告警、积压了怎么办、怎样停机与重启、怎样导出与查验审计证据、怎样做优雅退役。除各节另有说明外，文中的命令与输出都在测试环境里实际运行过（S3 兼容存储 MinIO，Linux）。
 
-配置项见 [配置项参考](configuration.zh-CN.md)，HTTP 接口见 [API 参考](api.zh-CN.md)。例子里的 `$AMBERLOG` 是 Amberlog 的地址，`$TOKEN` 是 `auth.token` 的值。
+配置项见 [配置项参考](configuration.zh-CN.md)，HTTP 接口见 [API 参考](api.zh-CN.md)。例子里的 `$AMBERLOG` 是 Amberlog 的地址，`$TOKEN` 是有管理员角色的令牌，例如 `auth.token` 的值。
 
 ## 1. 先认识几个词
 
@@ -60,14 +60,14 @@ readinessProbe:
 
 ### 3.1 抓取
 
-`GET /metrics` 返回 Prometheus 文本格式，要求令牌。Prometheus 的抓取配置：
+`GET /metrics` 返回 Prometheus 文本格式，要求有指标读者角色的令牌（[访问控制与单点登录](access-control.zh-CN.md)）。Prometheus 的抓取配置：
 
 ```yaml
 scrape_configs:
   - job_name: amberlog
     metrics_path: /metrics
     authorization:
-      credentials_file: /etc/prometheus/amberlog-token   # 文件内容为 auth.token 的值
+      credentials_file: /etc/prometheus/amberlog-token   # 文件内容为令牌
     static_configs:
       - targets: ["amberlog.example.com:8800"]
 ```
@@ -109,12 +109,15 @@ amberlog_lake_lag_seconds{org="default",stream="app"} 0
 | 可能漏采 | `amberlog_reconciliation_windows{verdict="missing"} > 0` | 过去 24 小时内有分钟窗口的确认数少于采集端上报的发送数。同时有 `reconciliation_missing` 日志事件。查系统表 `_reconciliation`，见 [API 参考 6.2 节](api.zh-CN.md#62-_reconciliation对账) |
 | 上报中断 | `amberlog_reconciliation_windows{verdict="silent"} > 0` | 有采集来源停止上报发送数。同时有 `source_silent` 日志事件 |
 | 告警通知失败 | `increase(amberlog_alert_deliveries_total{result="abandoned"}[1h]) > 0` | Amberlog 的告警规则命中了，但 webhook 送不出去。查 `_alert_evaluations` 的 `delivery` 与 `last_http_status` |
+| 访问被拒 | `increase(amberlog_auth_denied_total[5m])` 比平时高 | `status="401"`：令牌不对或已过期。`status="403"`：令牌没有权限，每次都有 `access_denied` 日志事件指出是哪个令牌。频率稳定的，常是某个程序还在用旧令牌 |
+| 授权文件无效 | `increase(amberlog_authz_reload_failures_total[5m]) > 0` | Amberlog 仍在用最近一次有效的内容。同时有 `authz_reload_failed` 日志事件。改正文件 |
+| 连不上身份平台 | `increase(amberlog_oidc_fetch_failures_total[5m]) > 0` | 用户可能无法登录。同时有 `oidc_unavailable` 日志事件 |
 
 漏采判定与内置告警规则 `missed_collection` 只对以 `basis` 为 `timestamp` 上报发送数、并在写入时带 `X-Amberlog-Source` 的来源起作用，见 [API 参考第 3 节](api.zh-CN.md#3-发送数上报-_sent)。
 
 ### 3.3 按日志告警
 
-运行日志写到 stderr。`log.format` 为 `json`（默认）时每行一个 JSON 对象。带 `event` 字段的 14 个**稳定事件**字段名不变、不受 `log.level` 过滤，可以用日志系统按 `event` 建告警。完整列表见 [配置项参考第 8 节](configuration.zh-CN.md#8-稳定的日志事件)。
+运行日志写到 stderr。`log.format` 为 `json`（默认）时每行一个 JSON 对象。带 `event` 字段的 19 个**稳定事件**字段名不变、不受 `log.level` 过滤，可以用日志系统按 `event` 建告警。完整列表见 [配置项参考第 8 节](configuration.zh-CN.md#8-稳定的日志事件)。
 
 建议至少对下列事件告警：
 
@@ -127,7 +130,10 @@ amberlog_lake_lag_seconds{org="default",stream="app"} 0
 | `tls_reload_failed` | `error` | 证书文件换成了无效内容，进程仍在用旧证书 |
 | `reconciliation_missing` | `warn` | 漏采判定发现有分钟窗口的两个计数不等：确认数少于采集端上报的发送数 |
 | `source_silent` | `warn` | 某个来源上报中断 |
-| `auth_disabled`、`plaintext_listen`、`object_store_plaintext`、`webhook_plaintext` | `warn` | 启动时的安全提示：认证关闭、明文监听、对象存储或 webhook 走明文 |
+| `authz_reload_failed` | `error` | 授权文件改成了无效内容，Amberlog 仍在用最近一次有效的内容 |
+| `oidc_unavailable` | `warn` | 连不上身份平台 |
+| `access_denied` | `warn` | 有效的令牌做了它没有权限的事 |
+| `auth_disabled`、`auth_token_short`、`plaintext_listen`、`object_store_plaintext`、`webhook_plaintext` | `warn` | 启动时的安全提示：认证关闭、`auth.token` 太短、明文监听、对象存储或 webhook 走明文 |
 
 Amberlog 以 5xx 回应请求时，会写一行 `level` 为 `error` 的日志，含该响应的 `x-request-id` 和出错原因。用户报告错误时，请他提供响应头里的 `x-request-id`，用它在日志里查找。
 
@@ -528,4 +534,4 @@ amberlog evidence verify --config /etc/amberlog/amberlog.toml \
 
 本节只列运维时会碰到的现象。这个版本的全部已知限制见 [已知限制与路线图](known-limitations.zh-CN.md)。
 
-- **本地磁盘存储的目录在运行中消失时，`/readyz` 不报未就绪。** 用 `file://` 存储时，存储目录在运行中被移走或所在的卷被卸载，Amberlog 会把这个目录重新建出来，`/readyz` 仍回 200；之后提交失败、查询回 500。请用 `amberlog_manifest_commits_total{result="failed"}` 告警（3.2 节）发现这种情形，并用挂载检查保护存储卷。下一阶段修正（[已知限制与路线图](known-limitations.zh-CN.md) 第 7.1 节）。S3 存储不受影响。
+- **本地磁盘存储的目录在运行中消失时，`/readyz` 回 503。** 用 `file://` 存储时，存储目录被移走或所在的卷被卸载就会这样。Amberlog 不会重新建出这个目录。检索回 503；写入照常受理，但记录只留在 WAL 里，提交不了。目录恢复以后，Amberlog 自己继续工作。请用挂载检查保护存储卷。S3 存储不受影响。

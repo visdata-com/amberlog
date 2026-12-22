@@ -60,7 +60,7 @@ The following are treated as deployment configuration problems, not as vulnerabi
 
 If you think a default setting itself is insecure, report it as a vulnerability.
 
-Protections that this version still lacks (minimum token length, connection time limits, security response headers, limits on failed authentication attempts) are listed in section 2.2 of [Known limitations and roadmap](docs/known-limitations.md). You do not need to report them.
+Protections that you must add with a reverse proxy (limits on failed authentication attempts, on connections and on request rates) are listed in section 2.2 of [Known limitations and roadmap](docs/known-limitations.md). You do not need to report them.
 
 ## Known and assessed issues
 
@@ -145,7 +145,7 @@ Amberlog 处于 0.x 阶段。安全修复只发布在最新的次版本系列上
 
 如果你认为某项默认配置本身不安全，请按漏洞报告。
 
-这个版本还缺的防护（令牌最小长度、连接时限、安全响应头、认证失败次数限制）列在[已知限制与路线图](docs/known-limitations.zh-CN.md)第 2.2 节，不必再报告。
+要用反向代理补上的防护（限制认证失败次数、连接数与请求速率）列在[已知限制与路线图](docs/known-limitations.zh-CN.md)第 2.2 节，不必再报告。
 
 ### 已知并已评估的问题
 

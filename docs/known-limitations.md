@@ -2,7 +2,7 @@
 
 [中文](known-limitations.zh-CN.md)
 
-> Applies to Amberlog 0.1.0.
+> Applies to Amberlog 0.2.0.
 
 This document is for people who plan to try Amberlog: what this release cannot do yet, what to do when you meet a known limitation, and the direction for later releases. Read section 1 before you deploy, and then decide how far to use Amberlog in your trial.
 
@@ -10,7 +10,7 @@ The configuration keys are in the [Configuration reference](configuration.md). T
 
 ## 1. Read these first
 
-- **There is no permission model.** Everyone who has the token can read and write all data (section 2.1). Use Amberlog only on an internal network, or put a reverse proxy with access control in front of it.
+- **`auth.token` can do everything.** Give programs and people tokens with limited roles instead (section 2.1).
 - **One process, no high availability.** There is only one copy of the local WAL (section 3.1). The disk that holds the WAL must be reliable.
 - **During long runs, memory use rises, and the manifests in object storage keep increasing** (section 4). Before you go into production, apply the recommendations in section 4 and monitor every day.
 - **External engines can read only the cold tier.** The most recent data is in the hot tier, and external engines cannot read it (section 5.1).
@@ -18,31 +18,32 @@ The configuration keys are in the [Configuration reference](configuration.md). T
 
 ## 2. Access control and security
 
-### 2.1 Only one token, no permission model
+### 2.1 Limits of access control
 
-- Amberlog accepts only one fixed Bearer token, the configuration key `auth.token`.
-- Everyone who has this token can do everything: write to any dataset, search any dataset, and see the full list of data assets in the ledger.
-- There are no roles, no read-only tokens, no per-dataset authorization and no single sign-on.
-- With `auth.enabled = false`, anyone who can connect to the port can do all of these things.
+Amberlog has service tokens, six built-in roles that you can limit to certain datasets, and login through OIDC. See [Access control and single sign-on](access-control.md). The limits:
+
+- `auth.token` is always an administrator. Whoever has it can read and write all data. When you have an `admin` service token, you can remove `auth.token`.
+- You cannot define your own roles. There is no HTTP interface or UI page to manage tokens; you edit a file.
+- An identity-platform token stays valid until it expires, also when you disable the person. Use a short token lifetime.
+- With `auth.enabled = false`, anyone who can connect to the port can do everything.
 - One process serves only one organization, `default`. To keep several organizations apart, deploy one Amberlog for each organization.
 - External engines read the cold-tier tables in object storage directly, without going through Amberlog. The credentials on the object storage decide what an external engine can read. This is a design boundary, and it does not change in later releases.
 
 **Recommendations:**
 
-- Use Amberlog only on an internal network. When it faces a larger network directly, put a reverse proxy with access control in front of it.
-- Use a long, randomly generated token, for example the output of `openssl rand -hex 32`. Do not use the token from the examples.
+- When Amberlog faces a larger network directly, put a reverse proxy in front of it (section 2.2).
+- Use a long, randomly generated value for `auth.token`, for example the output of `openssl rand -hex 32`. Do not use the token from the examples. Amberlog gives a warning at startup when it is shorter than 32 characters, but it starts.
 - Give external engines a separate read-only credential that allows reading only the prefix of the cold-tier tables.
 
-### 2.2 Protections that the program itself still lacks
+### 2.2 Protections that you must add with a reverse proxy
 
-| What happens | What to do |
+| What Amberlog does not limit | What to do |
 |---|---|
-| There is no minimum token length. Amberlog starts even with a very short token, and gives no warning at startup | Generate the token as recommended in section 2.1 |
-| Connections have no time limit. A client without a token can also keep a connection open for as long as it wants | When Amberlog listens on an outside-facing address directly, put a reverse proxy in front of it, and let the proxy limit connection duration, number of connections and request rate |
-| Responses do not have security response headers. Other websites can embed the search UI `/ui` | Put the UI behind a reverse proxy, and let the proxy add response headers such as `X-Content-Type-Options`, `X-Frame-Options` (or `frame-ancestors` in `Content-Security-Policy`) and `Referrer-Policy` |
-| There is no limit on failed authentication attempts | Let the reverse proxy limit them by source address |
+| Failed authentication attempts | Let the reverse proxy limit them by source address |
+| The number of connections and the request rate | Let the reverse proxy limit them |
+| The time to receive a request body. Only a client with a valid token gets this far | Let the reverse proxy limit it |
 
-The first three items are to be fixed in the next stage (section 7.1). The fourth item is left to the reverse proxy. There is no plan to do it in the program itself.
+Amberlog itself closes connections that do not send a complete request header within 30 seconds, and sends security response headers. It does not send `Strict-Transport-Security`; add it in the reverse proxy. There is no plan to do the items in the table in the program itself.
 
 ### 2.3 Encryption in transit
 
@@ -75,7 +76,7 @@ The first three items are to be fixed in the next stage (section 7.1). The fourt
 - The storage must support "create only if it does not exist", implemented with the request header `If-None-Match: *`. `serve` and `retire` probe this once at startup. If the storage does not support it, they do not start ("Conditional-write probe" in the [Configuration reference](configuration.md)).
 - Huawei Cloud OBS, Alibaba Cloud OSS and Tencent Cloud COS are not supported and have not been tested.
 - Local disk is for a trial or a single-node deployment; for a production deployment, we recommend `s3://`. The directory must be on a local file system or on a block-storage volume mounted on the node. A directory on a network file system (for example NFS) is outside what Amberlog guarantees (section 6.8 of the [Installation and deployment guide](install.md)).
-- With local disk storage, when the storage directory is moved away or its volume is unmounted while the process runs, `/readyz` does not report not-ready (section 8 of the [Operations guide](operations.md)). Protect the storage volume with a mount check.
+- With local disk storage, when the storage directory is moved away or its volume is unmounted while the process runs, `/readyz` returns 503 (section 8 of the [Operations guide](operations.md)). Protect the storage volume with a mount check.
 
 ### 3.4 Ingestion protocol
 
@@ -102,12 +103,11 @@ These measurements were made on development builds before the 0.1.0 release, and
 - With 1 dataset, when the clients tried to send more, the rate stayed at about 80,000 records per second: acknowledgements became slower, and no backlog built up.
 - The bottleneck is on the commit path, not the CPU: while the rate could be sustained, the process used only 2 to 5 cores.
 
-### 4.2 The memory for lake entry and cold compaction grows with the data volume
+### 4.2 The memory for lake entry grows with the data volume
 
 - **Lake entry** reads all the data of one dataset for one hour at a time. The measured memory needed was about 2.4 times the raw data of that hour. (This measurement used the synthetic logs described in section 4.4, not the 500-byte records.)
-- **Cold compaction** reads all the candidate files of one dataset for one day at a time. Estimated with the lake-entry factor, the memory needed is about 2.4 times the raw data of that day (cold compaction itself was not measured).
-- With a process memory limit of 40 GB, the limit for a single dataset is about 15 GB of raw data per day (about 0.6 GB per hour). This limit is tighter than the one for lake entry. Use it when you plan a deployment.
-- Above the limit, the operating system kills the process. After a restart, the process tries again and is killed again (estimated from the mechanism, not measured).
+- **Cold compaction** no longer grows with the data volume: it merges only part of the candidate files at a time. While no other background task runs, one cold compaction adds at most 12 × `compaction.target_file_bytes` + 384 MiB of anonymous resident memory, which is about 1.9 GiB with the default configuration. This is the limit that the tests of Amberlog check.
+- Above the memory limit of the process, the operating system kills it. After a restart, the process tries again and is killed again (estimated from the mechanism, not measured).
 - For a source with a large data volume, consider writing its data into several datasets (this recommendation follows from the mechanism above and was not measured).
 
 ### 4.3 The hot-tier inspection cache grows with run time
@@ -165,7 +165,6 @@ One measurement under a high write load: the test machine described at the start
 ### 4.5 Cold-tier metadata only grows
 
 - Each commit to a cold-tier table writes a new metadata file `v<N>.metadata.json`. Amberlog deletes none of the metadata files it has written. With the default configuration, each dataset accumulates about 1.2 to 4.6 GB of metadata per year (estimated). The number of commits decides this, not the data volume. Decreasing `cold_retention.age` (default 168 hours) makes newly written metadata files smaller.
-- After cold compaction, the current snapshot of a cold-tier table still references manifests that contain only "deleted" entries (empty manifests). Their number grows with each lake entry: about 8,800 per dataset per year, about 55 MB (estimated). Cold-side queries, cold compaction and external engines read the manifest list each time. The larger the list, the slower the query planning. No configuration key avoids this.
 
 ## 5. Search and external engines
 
@@ -205,16 +204,7 @@ The search UI shows times with the browser's time zone data. When the browser an
 
 This section gives directions only, not dates. The changelog shows the actual progress.
 
-### 7.1 Next stage
-
-- **Access control**: service tokens (randomly generated, with an optional expiry time); built-in roles, with per-dataset authorization. The existing `auth.token` stays. After the upgrade it is equal to an administrator token, and what it could do before does not change.
-- **Single sign-on**: connect to an OIDC identity platform, so that you can log in to the search UI. SAML 2.0 and LDAP connect through an identity proxy that converts them to OIDC.
-- **The protections in section 2.2**: a warning for short tokens, connection time limits, and security response headers.
-- **Memory of cold compaction**: cold compaction merges only part of the candidate files at a time, so that its memory no longer grows with the data volume of one dataset for one day (section 4.2). The memory that lake entry needs still grows with the data volume of one dataset for one hour.
-- **Empty manifests of the cold tier** no longer stay in the manifest list (section 4.5).
-- **Local disk storage**: when the directory disappears while the process runs, `/readyz` reports not-ready (section 3.3).
-
-### 7.2 To be decided later as needed
+### 7.1 To be decided later as needed
 
 The items below have no schedule now. If you need one of them in your trial, open an issue and describe your scenario.
 
@@ -229,7 +219,7 @@ The items below have no schedule now. If you need one of them in your trial, ope
 - The Chinese national cryptography transport protocol.
 - Deleting old cold-tier metadata files.
 
-### 7.3 Not planned for now
+### 7.2 Not planned for now
 
 - Built-in alerting channels (email, SMS, instant messaging). Alerting sends only generic webhooks, and the receiver connects them to downstream systems.
 - Local accounts and passwords. Login is left to the identity platform.

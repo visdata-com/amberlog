@@ -2,7 +2,7 @@
 
 [English](external-engines.md)
 
-> 适用于 Amberlog 0.1.0。
+> 适用于 Amberlog 0.2.0。
 
 本文写给要用其他查询引擎读 Amberlog 数据的人：冷层表在哪里，怎样找到它，各引擎怎样配置、SQL 怎样写，有哪些已知的差异。本文覆盖 DuckDB、Apache Spark、Trino、Apache Flink、Apache Doris、ClickHouse 与 StarRocks。其中 ClickHouse 与 StarRocks 的写法与结论来自较早一个版本上的实测，这个版本没有重测（第 10 节）。
 
@@ -113,7 +113,7 @@ s3://logs/amberlog/_iceberg/default/app/                 ← 表目录
 - 目录端点**不下发对象存储凭据**。引擎要自己配置只读凭据。
 - 目录端点只读，不提供建表、删表、改表。
 
-交给外部引擎的令牌，在写入实例上同样能写入、能检索。要缩小权限，另起一个只读目录模式的进程（`amberlog catalog`），给它另一个令牌与只读凭据。它只提供目录端点，可以与写入实例同时运行，写入实例停机或退役后也能单独运行（[安装与部署指南](install.zh-CN.md) 第 7.2 节）。
+给外部引擎一个 `catalog_reader` 角色的服务令牌：它能找到表，不能写入，也不能检索（[访问控制与单点登录](access-control.zh-CN.md)）。要把外部引擎与写入实例完全分开，另起一个只读目录模式的进程（`amberlog catalog`），给它另一个令牌与只读凭据。它只提供目录端点，可以与写入实例同时运行，写入实例停机或退役后也能单独运行（[安装与部署指南](install.zh-CN.md) 第 7.2 节）。
 
 ## 4. 列名、引号与保留字
 

@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md)
 
-> Applies to Amberlog 0.1.0.
+> Applies to Amberlog 0.2.0.
 
 This directory uses Docker Compose to start a trial environment on your computer. It demonstrates three things:
 
@@ -59,7 +59,7 @@ docker compose up -d --wait
 To use a specific Amberlog image version, set the environment variable `QUICKSTART_IMAGE`:
 
 ```sh
-QUICKSTART_IMAGE=ghcr.io/visdata-com/amberlog:0.1.0 docker compose up -d --wait
+QUICKSTART_IMAGE=ghcr.io/visdata-com/amberlog:0.2.0 docker compose up -d --wait
 ```
 
 ## 4. Demo

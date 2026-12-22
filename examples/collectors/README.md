@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md)
 
-> Applies to Amberlog 0.1.0.
+> Applies to Amberlog 0.2.0.
 
 This directory gives configurations for two common log collectors that send logs to Amberlog:
 
@@ -26,7 +26,7 @@ Both configurations do the same things:
 3. **Log path.** Replace `/var/log/app/*.log` with your log files.
 4. **CA certificate.** When Amberlog uses a self-signed certificate or a certificate issued by an internal CA, put the CA certificate at the path given in the configuration (Vector: `/etc/vector/amberlog-ca.crt`; Fluent Bit: `/fluent-bit/etc/amberlog-ca.crt`). For a self-signed certificate, the CA certificate is the server certificate itself. The subject alternative name (SAN) of the certificate must include the host name or IP address that the collector uses to connect. When you use a certificate issued by a public CA, remove this item.
 5. **Two environment variables.** Set them before you start the collector:
-   - `INGEST_TOKEN`: the Amberlog access token, that is, the value of the configuration key `auth.token`.
+   - `INGEST_TOKEN`: the Amberlog access token. Use a service token with the role `writer` ([Access control and single sign-on](../../docs/access-control.md)), or, for a trial, the value of `auth.token`.
    - `SOURCE_ID`: the source ID of this machine, for example `web-1`.
 
 **Do not start the names of these environment variables with `AMBERLOG_`.** Amberlog treats environment variables that start with `AMBERLOG_` as its own configuration keys. If you start Amberlog in the same environment, it does not recognize such a variable and refuses to start with exit code 2.
@@ -85,7 +85,8 @@ Both configurations follow the rules below. Follow them also when you change the
 |---|---|---|
 | HTTP 200 | Amberlog accepted this batch. The successful records are already written to disk | Sends the next batch |
 | HTTP 400 | The batch as a whole is not valid: for example it is not valid JSON, the source ID does not follow the rules, or all records were rejected | Tested: neither Vector nor Fluent Bit retries. Each drops the batch and writes an error to its own log |
-| HTTP 401 | The token is wrong | Check `INGEST_TOKEN` |
+| HTTP 401 | The token is wrong or expired | Check `INGEST_TOKEN` |
+| HTTP 403 | The token has no permission to write to this dataset, or not with this source ID | Check the scope and `sources` of the token in the authorization file |
 | HTTP 413 | The request body is too large | Make the batches smaller |
 | HTTP 503 | Amberlog is temporarily unavailable | Tested: Vector and Fluent Bit both retry the whole batch with backoff. By default Vector retries without a limit and waits at most 30 seconds between tries (the default of `retry_max_duration_secs`), until it succeeds. Fluent Bit retries at most `retry_limit` times; after that it drops the batch and writes an error to its own log. The example configuration sets 10; by Fluent Bit's backoff algorithm, using all 10 takes about 1 minute to 2 hours (estimated, not tested) |
 | Connection failure | Amberlog is not running, or the network is down | Tested: same as 503 |

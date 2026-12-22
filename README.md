@@ -8,7 +8,7 @@ Written in Rust and released under the Apache License 2.0.
 
 ## Status
 
-This is the first public release of Amberlog, at an early stage. Before you deploy, read [Known limitations and roadmap](docs/known-limitations.md) and decide how far to use it in your environment.
+Amberlog is at an early stage (0.x). Before you deploy, read [Known limitations and roadmap](docs/known-limitations.md) and decide how far to use it in your environment.
 
 ## Data sovereignty
 
@@ -47,8 +47,8 @@ The script writes a few records, searches them with Amberlog, and then reads the
 Download the package for your platform from [Releases](https://github.com/visdata-com/amberlog/releases) (Linux x86_64 or aarch64, glibc 2.28 or later), unpack it, and try it with local disk storage. The commands use the x86_64 package name and also need `openssl` (to generate the token) and `curl`:
 
 ```sh
-tar -xzf amberlog-0.1.0-x86_64-unknown-linux-gnu.tar.gz
-cd amberlog-0.1.0-x86_64-unknown-linux-gnu
+tar -xzf amberlog-0.2.0-x86_64-unknown-linux-gnu.tar.gz
+cd amberlog-0.2.0-x86_64-unknown-linux-gnu
 TOKEN=$(openssl rand -hex 32)
 echo "$TOKEN"    # must not be empty; you need it again in the second terminal
 mkdir -p /tmp/amberlog/store
@@ -91,6 +91,7 @@ Every document below, except the changelog, has a Chinese version next to it (`*
 | [Configuration reference](docs/configuration.md) | All configuration keys, environment variables, startup checks and exit codes |
 | [API reference](docs/api.md) | Ingestion, search, system tables, errors, operational endpoints, the Iceberg read-only catalog |
 | [Search UI and alerting](docs/ui-and-alerting.md) | The ledger, reconciliation and search screens; scheduled alerting |
+| [Access control and single sign-on](docs/access-control.md) | Service tokens, built-in roles, permissions for each dataset, login through OIDC |
 | [Operations guide](docs/operations.md) | Health checks, metrics and alerts, shutdown and upgrade, audit evidence, graceful retirement |
 | [External engine guide](docs/external-engines.md) | Reading the cold-tier tables with DuckDB, Spark, Trino, Apache Flink, Apache Doris, ClickHouse and StarRocks |
 | [Known limitations and roadmap](docs/known-limitations.md) | What this release cannot do yet, and where it is heading |

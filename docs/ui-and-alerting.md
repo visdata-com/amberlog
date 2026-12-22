@@ -2,7 +2,7 @@
 
 [中文](ui-and-alerting.zh-CN.md)
 
-> Applies to Amberlog 0.1.0.
+> Applies to Amberlog 0.2.0.
 
 This guide is for people who use Amberlog to search logs, look at data assets and reconciliation, and configure alerts. The first half describes the search UI in the browser. It has three screens: 台账 (Ledger), 对账 (Reconciliation) and 检索 (Search). The second half describes how to configure scheduled alerting and how to receive notifications.
 
@@ -14,8 +14,10 @@ The UI screenshots use synthetic sample data, with the browser time zone set to 
 
 Open `https://<Amberlog address>/ui` in a browser. The first screen is the Ledger screen. On the left of the top bar are the three screens: 台账 (Ledger), 对账 (Reconciliation) and 检索 (Search). On the right are the appearance switch, the help menu (question mark icon) and the 访问口令 (Access token) box.
 
-- Opening the page needs no token, and the page itself contains no data. You need the token only to query: enter the value of `auth.token` in the 访问口令 (Access token) box at the top right. When you query without a token, the result area shows a token entry. Enter the token there and click 进入 (Enter); the UI then runs the query.
+- Opening the page needs no token, and the page itself contains no data. You need the token only to query: enter a token (`auth.token` or a service token) in the 访问口令 (Access token) box at the top right. When you query without a token, the result area shows a token entry. Enter the token there and click 进入 (Enter); the UI then runs the query.
 - The token is kept only in the current browser tab. Closing the tab clears it. The token is not written to the address bar, to cookies or to persistent browser storage. When the token is wrong or missing, the message 口令无效或未填写 (invalid or missing token) appears next to the token box.
+- When the operators configured an identity platform, 登录 (Log in) appears next to the token box. Click it to log in with your company account. See section 3 of [Access control and single sign-on](access-control.md).
+- What you see depends on the permissions of your token. A dataset that you cannot access does not appear in the ledger, and a search on it reports that it does not exist.
 - The appearance has three choices: follow the system, light and dark. Switch it in the top bar.
 - The help menu has 关于 (About), which shows the version and the commit ID of the server. On the Search screen, the help menu also has 使用指引 (Guide), which points out, step by step, the controls that you use for a search.
 - Times are shown in the selected time zone. The default is the browser's time zone. To change the time zone, click 自定义 (Custom) in the time range control and select it in the panel, or click the time zone name in the provenance line above the results. The full form of a time is `YYYY-MM-DD HH:MM:SS.ffffff`, to the microsecond. To be easy to read, tables show times in a short form, such as `12-14 05:35`. Hover the mouse over a time to see the full time, the UTC offset and the time in UTC.
@@ -50,6 +52,7 @@ The three screens follow the same rules:
 | Message | Cause and what to do |
 |---|---|
 | 口令无效或未填写 (invalid or missing token) | The token is wrong or missing |
+| 当前身份没有这项操作的权限 (no permission for this operation) | The token is valid, but it has no permission. Ask the operators |
 | 查询写法有误 (invalid query) | The SQL or the condition is not supported. The reason is listed below the message |
 | 这次查询需要的内存超过上限 (this query needs more memory than the limit) | Narrow the time range, or remove the full-text conditions and use field conditions |
 | 服务繁忙：同时执行的查询已满 (service busy: the concurrent query limit is reached) | The number of queries running at the same time has reached the limit. The UI does not query until the countdown ends |
@@ -84,7 +87,7 @@ Click a row to expand its details below it: 来源 (Sources), 按时间戳上报
 
 Each row has two links on the right. The magnifier switches to the Search screen for this dataset. The arrow switches to the Reconciliation screen for this dataset and the same time range.
 
-The Ledger screen is read-only. You cannot change anything on it. The ledger lists all datasets, and anyone who has the token can see this list. It lists at most 1000 datasets; at the limit it shows 结果已达本页上限 1000 行 (the result has reached the page limit of 1000 rows).
+The Ledger screen is read-only. You cannot change anything on it. The ledger lists the datasets that your token has permission for. It lists at most 1000 datasets; at the limit it shows 结果已达本页上限 1000 行 (the result has reached the page limit of 1000 rows).
 
 ## 3. Reconciliation screen
 

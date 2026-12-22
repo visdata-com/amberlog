@@ -2,7 +2,7 @@
 
 [中文](install.zh-CN.md)
 
-> Applies to Amberlog 0.1.0.
+> Applies to Amberlog 0.2.0.
 
 This guide is for people who want to deploy Amberlog in their own environment. It covers how to install, how to connect object storage, how to give read-only credentials to external engines, how to configure TLS and a reverse proxy, and how to estimate memory. All commands in this guide were run in a test environment (Linux, with the S3-compatible storage MinIO). Each place without a test says so.
 
@@ -38,7 +38,7 @@ All three methods use the same executable, `amberlog`, and exactly the same conf
 
 ## 4. Install with the binary
 
-The examples below use version 0.1.0 on x86_64. For aarch64, replace `x86_64` in the file names with `aarch64`. Run the commands as root.
+The examples below use version 0.2.0 on x86_64. For aarch64, replace `x86_64` in the file names with `aarch64`. Run the commands as root.
 
 In the test, the checksum verification, unpacking, configuration file and startup checks were all done, with an ordinary user and the same configuration file. The two steps that create the user (`useradd`) and use `systemctl` were not run.
 
@@ -47,7 +47,7 @@ In the test, the checksum verification, unpacking, configuration file and startu
 1. Download the package and the checksum file from the GitHub Release page:
 
    ```sh
-   VERSION=0.1.0
+   VERSION=0.2.0
    BASE=https://github.com/visdata-com/amberlog/releases/download/v$VERSION
    curl -LO "$BASE/amberlog-$VERSION-x86_64-unknown-linux-gnu.tar.gz"
    curl -LO "$BASE/SHA256SUMS"
@@ -60,7 +60,7 @@ In the test, the checksum verification, unpacking, configuration file and startu
    ```
 
    ```text
-   amberlog-0.1.0-x86_64-unknown-linux-gnu.tar.gz: OK
+   amberlog-0.2.0-x86_64-unknown-linux-gnu.tar.gz: OK
    ```
 
 3. Unpack it. The package contains the `amberlog` executable and `README.md`, `README.zh-CN.md`, `LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt` and `CHANGELOG.md`:
@@ -93,13 +93,15 @@ In the test, the checksum verification, unpacking, configuration file and startu
 
 ### 4.3 Generate a token
 
-The token is the only credential for access to Amberlog. Whoever has it can read and write all data. Use a long random value. Do not use the values in the examples:
+This token, `auth.token`, is the token of an administrator. Whoever has it can read and write all data. Use a long random value. Do not use the values in the examples:
 
 ```sh
 openssl rand -hex 32
 ```
 
 Write the token into the configuration file, and make the file readable only by the user that runs Amberlog (section 4.4). Do not put the token in command-line arguments. Avoid environment variables where you can: other processes of the same user can see environment variables, and in a container `docker inspect` can see them too. To change the token, restart the process.
+
+Do not give this token to collectors, Prometheus or external engines. Generate a service token with limited permissions for each of them; see [Access control and single sign-on](access-control.md).
 
 ### 4.4 Write the configuration file
 
@@ -211,9 +213,9 @@ This unit file was checked with `systemd-analyze verify`. It was not actually st
    You must see these lines (sample output, an excerpt; each line keeps only some of its fields; start-up under systemd was not tested):
 
    ```text
-   {"level":"info","msg":"starting amberlog","event":"starting","version":"0.1.0"}
+   {"level":"info","msg":"starting amberlog","event":"starting","version":"0.2.0"}
    {"level":"info","msg":"open file limit is 65536","soft":65536,"hard":65536}
-   {"level":"info","msg":"amberlog is ready","event":"ready","version":"0.1.0","http_addr":"0.0.0.0:8800","object_store":"s3://logs","mode":"serve","tls":true}
+   {"level":"info","msg":"amberlog is ready","event":"ready","version":"0.2.0","http_addr":"0.0.0.0:8800","object_store":"s3://logs","mode":"serve","tls":true}
    ```
 
    - The value of `open file limit is` is not lower than 65536.
@@ -302,7 +304,7 @@ Steps:
      --stop-timeout 60 \
      -v /etc/amberlog:/etc/amberlog:ro \
      -v amberlog-wal:/var/lib/amberlog \
-     ghcr.io/visdata-com/amberlog:0.1.0 \
+     ghcr.io/visdata-com/amberlog:0.2.0 \
      serve --config /etc/amberlog/amberlog.toml
    ```
 
@@ -440,7 +442,7 @@ The tests in this guide did not enable server-side encryption.
 - Use local disk for a trial or a single-node deployment. Single-node means that every process that uses the directory runs on this node: the write instance, the read-only subcommands (`amberlog catalog`, `amberlog evidence export`, `amberlog evidence verify`) and the external engines that read the cold-tier tables. For a production deployment, we recommend `s3://`.
 - The directory must be on a local file system of this node, or on a block-storage volume mounted on this node (for example a cloud disk). A directory on a network file system (for example NFS) is outside what Amberlog guarantees for `file://`. Amberlog does not check the file system type: the deployer must make sure of this.
 - Point `object_store.url` at a subdirectory inside the volume, not at the mount point itself, and create the subdirectory at the first deployment. For example, mount the volume at `/var/lib/amberlog` and use `/var/lib/amberlog/data`. Then, if the volume is not mounted at some start, the subdirectory does not exist and Amberlog exits with exit code 3, instead of writing the data to the machine's own disk.
-- If the storage directory is moved away while Amberlog runs, or its volume is unmounted, `/readyz` does not report not-ready (section 8 of the [Operations guide](operations.md)).
+- If the storage directory is moved away while Amberlog runs, or its volume is unmounted, `/readyz` returns 503 (section 8 of the [Operations guide](operations.md)).
 
 ## 7. Read-only credentials for external engines
 
@@ -478,7 +480,7 @@ Measured (MinIO): credentials with this policy could list the files of the cold-
 
 ### 7.2 Read-only catalog mode
 
-A token that you give to an external engine can also ingest and search on the write instance. To narrow the permissions, start a separate process in read-only catalog mode, and give it another token and the read-only credentials from section 7.1:
+Every write instance also provides the catalog. For an external engine, a service token with the role `catalog_reader` is enough: it can find tables, but it cannot ingest or search ([Access control and single sign-on](access-control.md)). To separate the engines from the write instance completely, or to serve the catalog when no write instance runs, start a separate process in read-only catalog mode. Give it another token and the read-only credentials from section 7.1:
 
 1. Write `/etc/amberlog/catalog.toml`:
 
@@ -553,7 +555,7 @@ To manage it with systemd, write another unit as in section 4.5, and change `Exe
 
 ### 8.3 Reverse proxy
 
-When Amberlog faces a larger network directly, put a reverse proxy in front of it. In the current release, the reverse proxy must handle connection time limits, connection counts, request rates and security response headers (section 2.2 of [Known limitations and roadmap](known-limitations.md)).
+When Amberlog faces a larger network directly, put a reverse proxy in front of it. The reverse proxy must handle connection counts, request rates, failed authentication attempts and the time limit for request bodies (section 2.2 of [Known limitations and roadmap](known-limitations.md)).
 
 When Amberlog and the proxy are on the same machine, Amberlog listens only on the loopback address and does not need the plaintext declaration. When they are not on the same machine, Amberlog listens on an internal network address and you write the plaintext declaration. That network segment is still plaintext, and clients must not bypass the proxy to connect to Amberlog directly.
 
@@ -581,9 +583,6 @@ server {
     limit_conn amberlog_conn 100;
     limit_req  zone=amberlog_req burst=200 nodelay;
 
-    add_header X-Content-Type-Options nosniff always;
-    add_header X-Frame-Options DENY always;
-    add_header Referrer-Policy no-referrer always;
     add_header Strict-Transport-Security "max-age=31536000" always;
 
     location / {
@@ -596,11 +595,15 @@ server {
 }
 ```
 
-- Forward the `Authorization` request header unchanged. nginx forwards it by default.
+- Forward the `Authorization` request header unchanged. nginx forwards it by default. Do not add a second one: a request with two gets 401.
+- Use HTTP/1.1 between the proxy and Amberlog. Amberlog does not accept HTTP/2.
+- Amberlog closes connections that are idle for 30 seconds. The example opens a new connection for each request, so this causes no errors. If you let nginx reuse connections (`keepalive` in an `upstream` block), set `keepalive_timeout` there to less than 30 seconds.
+- Amberlog adds `X-Content-Type-Options`, `Cache-Control`, and, for `/ui`, `X-Frame-Options`, `Content-Security-Policy` and `Referrer-Policy` itself. Add only `Strict-Transport-Security` in the proxy.
+- For login through an identity platform, serve Amberlog at the root path, not at a subpath.
 - Do not record the `Authorization` request header in the access log. The default nginx log format does not record it.
 - The rate and connection-count values are only examples. When many collectors send through the same egress address, raise them.
 
-Measured (nginx 1.31.2, listening on 8443): through the proxy, readiness, ingestion, search and `/ui` all worked. All four security response headers were in the responses. A request without the token returned 401. A 34 MB request body got 413 from the proxy. The access log did not contain `Authorization`.
+Measured (nginx 1.31.2, with Amberlog 0.2.0 before the release): through the proxy, readiness, ingestion, search and `/ui` all worked. The `/ui` response had the security headers from Amberlog and `Strict-Transport-Security` from nginx, each only once. A request without the token returned 401. A 34 MB request body got 413 from the proxy. A request after 32 idle seconds worked. The access log did not contain `Authorization`.
 
 ### 8.4 Log events to alert on
 
@@ -609,6 +612,7 @@ The events below are stable log events. The event name is in the `event` field o
 | Event | Meaning |
 |---|---|
 | `auth_disabled` | Authentication is turned off (`auth.enabled = false`), so anyone can access Amberlog. Use this only for development on the local machine |
+| `auth_token_short` | `auth.token` is shorter than 32 characters |
 | `plaintext_listen` | Amberlog listens with plaintext on a non-loopback address |
 | `object_store_plaintext` | The object-storage endpoint is `http://` |
 | `tls_reload_failed` | The replacement certificate or private key is not valid; the old certificate is still in use |
@@ -633,10 +637,10 @@ Estimate the process memory as the sum of the items below, then add a margin:
 | Ingestion backlog | At most `ingest.max_backlog_memory_bytes`, default 256 MiB |
 | Search | `query.max_concurrency` (default 4) × the peak of a single query. In a measurement, one full-text search over a 160-hour range used about 1 GB, so reserve about 4 GB for the default configuration |
 | Seal compaction | Not measured separately. For reference: in a measurement with 20,000 records per second across 4 datasets, the highest anonymous resident memory (RssAnon) of the whole process was about 740 MiB. It occurred when the first hour bucket was sealed (section 4.3 of [Known limitations and roadmap](known-limitations.md)) |
-| Lake entry | About 2.4 times one hour of raw data of a single dataset |
-| Cold compaction | About 2.4 times one day of raw data of a single dataset (an estimate from the lake-entry ratio). This is the largest item |
+| Lake entry | About 2.4 times one hour of raw data of a single dataset. This is the only item that grows with the data volume |
+| Cold compaction | At most 12 × `compaction.target_file_bytes` + 384 MiB, about 1.9 GiB with the default configuration (section 4.2 of [Known limitations and roadmap](known-limitations.md)) |
 
-With a process memory limit of 40 GB, the limit for a single dataset is about 15 GB of raw data per day (an estimate). With less available memory, the limit is lower: about "memory available to cold compaction ÷ 2.4".
+The limit for the raw data of a single dataset in its busiest hour is about "memory available to lake entry ÷ 2.4" (an estimate). For example, with 12 GB available to lake entry, the limit is about 5 GB in one hour.
 
 - "Raw data" is the number of bytes of the JSON records that the collectors send.
 - The cache of the hot-tier inspection grows with uptime. Reserve an additional margin for it, and monitor it every day (section 4.3 of [Known limitations and roadmap](known-limitations.md)).
@@ -660,13 +664,13 @@ Set the process file descriptor limit to 65536 or higher (`LimitNOFILE` for syst
 
 ## 10. Checks before going into production
 
-- [ ] The token is a long random value, written only in a configuration file with permissions `0640` or `0600`.
+- [ ] `auth.token` is a long random value or not configured. Collectors, Prometheus and external engines have their own service tokens. Tokens are written only in a configuration file with permissions `0640` or `0600`.
 - [ ] Amberlog uses in-process TLS, or sits behind a reverse proxy that terminates TLS. The startup log has no unexpected `plaintext_listen`.
-- [ ] When Amberlog faces a larger network directly, the reverse proxy handles connection time limits, rate limits and security response headers.
+- [ ] When Amberlog faces a larger network directly, the reverse proxy limits connections, request rates and request-body times.
 - [ ] The object-storage endpoint uses `https://`. The log has no `object_store_plaintext`.
 - [ ] Amberlog's credentials grant only its own prefix. The storage bucket has versioning enabled and a lifecycle rule that removes noncurrent versions.
 - [ ] External engines use read-only credentials that grant only the `_iceberg/` prefix. If needed, a separate read-only catalog mode process runs.
 - [ ] The WAL is on a reliable local disk.
 - [ ] `open file limit is` is not lower than 65536.
 - [ ] Memory is estimated as in section 9, a process memory limit is set, and resident memory is monitored every day.
-- [ ] Alerts are set up as in section 3 of the [Operations guide](operations.md), including the four events in section 8.4.
+- [ ] Alerts are set up as in section 3 of the [Operations guide](operations.md), including the events in section 8.4.
