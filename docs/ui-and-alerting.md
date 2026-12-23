@@ -172,7 +172,7 @@ Type a condition into the condition box and press Enter. The condition becomes a
 | `"level = error"` | Put in double quotes, the whole text is a full-text condition |
 
 - How values are compared: when the field has a text type, the `500` in `code = 500` is compared as text. When the field has a numeric type, it is compared as a number. When you put the value in double quotes, for example `code = "500"`, it is always compared as text. When the operator is `LIKE`, the value is always text.
-- While you type, the UI suggests field names and operators. When the field panel already lists the common values of a field (section 4.4), the UI also suggests these values. When the text you typed would be added as a full-text condition, the last suggestion is 添加全文条件：<text> (add a full-text condition).
+- While you type, the UI suggests field names and operators. When the field panel already lists the common values of a field (section 4.4), the UI also suggests these values. When the text you typed would be added as a full-text condition, the last suggestion is `添加全文条件：<text>` (add a full-text condition).
 - Input that is not finished is not added when you press Enter; a message next to the condition box says what to complete. Examples: `status >=` (no value), `level IS` (unfinished operator), `"abc` (only an opening quote).
 - Typing in the box alone does not query. Text in the condition box that you have not added with Enter is added as a condition first when you click 查询 (Query), and then the UI queries.
 - Keys: when the focus is not in an input box, `/` moves the focus to the condition box. When the condition box has no text, Backspace deletes the last condition, and Enter does the same as 查询 (Query).
@@ -186,7 +186,7 @@ Full-text search has no index. It scans all the text in the time range:
 
 ### 4.3 Histogram
 
-The bar chart above the results shows the number of records in each time interval. Its top right corner shows 每柱 <interval> (each bar is <interval>). Hover over a bar to see the start of its interval and its record count.
+The bar chart above the results shows the number of records in each time interval. Its top right corner shows `每柱 <interval>` (each bar is `<interval>`). Hover over a bar to see the start of its interval and its record count.
 
 - Click one bar, or drag across several bars, to set the time range to that interval and query again. After that, 回到上一个时间范围 (Back to the previous time range) appears above the results. If you zoomed in several times, you can go back the same number of times.
 - 收起分布图 (Hide histogram) hides the chart. While it is hidden, the UI does not request histogram data. 显示分布图 (Show histogram) shows it again and fetches the histogram for the most recent query.
@@ -205,7 +205,7 @@ The field panel on the left lists the fields of the current dataset. Each field 
 - **只有一个取值 (One value)**: the value is shown next to the name.
 - **没有值 (No values)**: collapsed to one line by default. Click it to expand.
 
-The field profile comes from the system table `_field_profile` on the server (section 6.4 of the [API reference](api.md)). It is computed from the column statistics of the data files, without reading the data. A file that crosses the edge of the time range counts as a whole, so a field can be in 有多个取值 (Several values) even though the range itself has only one value. Data that has entered the lake (cold tier) is not counted. When there are such records, hover over a group name to see 有 <n> 条记录没有计入 (n records not counted). When the field profile is not available, the panel lists all fields by name, without groups.
+The field profile comes from the system table `_field_profile` on the server (section 6.4 of the [API reference](api.md)). It is computed from the column statistics of the data files, without reading the data. A file that crosses the edge of the time range counts as a whole, so a field can be in 有多个取值 (Several values) even though the range itself has only one value. Data that has entered the lake (cold tier) is not counted. When there are such records, hover over a group name to see `有 <n> 条记录没有计入` (n records not counted). When the field profile is not available, the panel lists all fields by name, without groups.
 
 - Click a field in the 有多个取值 (Several values) group to list its 10 most common values, with counts, under the conditions and time range of the most recent query.
 - Click a value to add the condition "field = value" and query. Click a selected value again to delete that condition. The ≠ next to a value adds "field != value".
